@@ -2,7 +2,7 @@ use crate::*;
 
 // EMPOWER POW MINING & L1 -> LEZ CHANNEL BRIDGE API
 
-/// Start EmPoWer PoW mining across `threads` worker threads and notify L1 node (`PUT /pow/mining/start`).
+/// Start EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/start`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn e_wallet_pow_start_mining(
     engine: *mut FfiSdkEngine,
@@ -20,7 +20,7 @@ pub unsafe extern "C" fn e_wallet_pow_start_mining(
     })
 }
 
-/// Stop EmPoWer PoW mining and notify L1 node (`PUT /pow/mining/stop`).
+/// Stop EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/stop`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn e_wallet_pow_stop_mining(engine: *mut FfiSdkEngine) -> *mut c_char {
     catch_ffi(error_json("FFI panic"), || {
@@ -35,7 +35,7 @@ pub unsafe extern "C" fn e_wallet_pow_stop_mining(engine: *mut FfiSdkEngine) -> 
     })
 }
 
-/// Query current EmPoWer PoW mining telemetry and unbridged L1 reward balance (`GET /pow/status`).
+/// Query live EmPoWer PoW mining status and L1 balance (`GET /pow/status`, `GET /pow/rewards/claimable`, `GET /wallet/{pk}/balance`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn e_wallet_pow_status(engine: *mut FfiSdkEngine) -> *mut c_char {
     catch_ffi(error_json("FFI panic"), || {

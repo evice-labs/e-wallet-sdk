@@ -1017,27 +1017,26 @@ async fn test_live_sequencer_transfer_routes_and_bridge() {
         .await
         .expect("priv_b");
 
-    // 0. PoW mining + Bridge channel_deposit (Genesis Alice -> PubA)
-    // Mine 5 tickets (50_000_000 units) so PubA and PrivA comfortably cover all 4 routes
-    // including two subsequent private-paid txs whose reserves (~8.4M each at base_fee=8)
-    // account for `PROOF_BYTES` (223_047 bytes) and headroom.
+    // 0. L1 PoW mining + Bridge channel_deposit (requires live logos-blockchain L1 node)
     let _ = engine.pow_start_mining(1).await.expect("pow_start_mining");
     let mine_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(35);
     loop {
         let st = engine.pow_status().await.expect("pow_status");
-        if st.blocks_mined >= 5 {
+        let bal = st.unbridged_balance.parse::<u128>().unwrap_or(0);
+        if st.node_online && bal >= 50_000_000 {
             println!(
-                "[PoW] mined blocks={}, unbridged={}",
-                st.blocks_mined, st.unbridged_balance
+                "[PoW] tickets={}, unbridged={}",
+                st.claimable_tickets, st.unbridged_balance
             );
             break;
         }
         assert!(
             tokio::time::Instant::now() < mine_deadline,
-            "PoW mining timed out waiting for 5 tickets (got {})",
-            st.blocks_mined
+            "L1 PoW mining timed out waiting for 50,000,000 units (node_online={}, balance={})",
+            st.node_online,
+            st.unbridged_balance
         );
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
     let _ = engine.pow_stop_mining().await.expect("pow_stop_mining");
 
