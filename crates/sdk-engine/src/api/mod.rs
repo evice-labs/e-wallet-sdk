@@ -78,6 +78,8 @@ pub struct AccountView {
     pub privacy: AccountPrivacy,
     pub label: Option<String>,
     pub balance: Option<u128>,
+    pub public_key: Option<String>,
+    pub private_receive_keys: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -95,6 +97,7 @@ pub struct ResolvedAccountInfo {
     pub canonical_address: String,
     pub label: Option<String>,
     pub is_local: bool,
+    pub recipient_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -472,4 +475,241 @@ pub(super) fn parse_account_id(input: &str) -> SdkResult<AccountId> {
     clean
         .parse::<AccountId>()
         .map_err(|e| SdkError::InvalidArgument(format!("invalid account id '{}': {}", input, e)))
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum ParsedForeignRecipient {
+    PublicForeign {
+        account_id: AccountId,
+        initial_key: lee_core::signing_key::SigningKeyState,
+    },
+    PrivateForeign {
+        account_id: AccountId,
+        npk: lee_core::NullifierPublicKey,
+        vpk: lee_core::encryption::ViewingPublicKey,
+    },
+}
+
+impl ParsedForeignRecipient {
+    pub(super) fn account_id(&self) -> AccountId {
+        match self {
+            Self::PublicForeign { account_id, .. } | Self::PrivateForeign { account_id, .. } => {
+                *account_id
+            }
+        }
+    }
+
+    pub(super) fn is_private(&self) -> bool {
+        matches!(self, Self::PrivateForeign { .. })
+    }
+}
+
+pub(super) fn export_public_key_hex(
+    wallet: &WalletCore<TestnetSequencerClient>,
+    account_id: AccountId,
+) -> Option<String> {
+    wallet
+        .storage()
+        .key_chain()
+        .pub_account_secret(account_id)
+        .map(|secret| lee::signature::initial_key(secret).to_string())
+}
+
+pub(super) fn export_private_receive_keys(
+    wallet: &WalletCore<TestnetSequencerClient>,
+    account_id: AccountId,
+) -> Option<String> {
+    wallet
+        .storage()
+        .key_chain()
+        .managed_private_account(account_id)
+        .map(|managed| {
+            format!(
+                "{}:{}",
+                hex::encode(managed.keys.generate_nullifier_public_key().0),
+                hex::encode(managed.vpk.to_bytes())
+            )
+        })
+}
+
+fn strip_case_insensitive_prefix<'a>(input: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    let lower = input.to_ascii_lowercase();
+    for prefix in prefixes {
+        if lower.starts_with(prefix) {
+            return Some(input[prefix.len()..].trim());
+        }
+    }
+    None
+}
+
+fn strip_hex_prefix(s: &str) -> &str {
+    s.strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s)
+        .trim()
+}
+
+fn decode_private_keys_pair(npk_hex: &str, vpk_hex: &str) -> SdkResult<ParsedForeignRecipient> {
+    let npk_raw = hex::decode(strip_hex_prefix(npk_hex))
+        .map_err(|e| SdkError::InvalidArgument(format!("Invalid private npk hex: {}", e)))?;
+    let npk_bytes: [u8; 32] = npk_raw.try_into().map_err(|v: Vec<u8>| {
+        SdkError::InvalidArgument(format!(
+            "Invalid private npk length: expected 32 bytes, got {}",
+            v.len()
+        ))
+    })?;
+
+    let vpk_raw = hex::decode(strip_hex_prefix(vpk_hex))
+        .map_err(|e| SdkError::InvalidArgument(format!("Invalid private vpk hex: {}", e)))?;
+    let vpk = lee_core::encryption::ViewingPublicKey::from_bytes(vpk_raw)
+        .map_err(|e| SdkError::InvalidArgument(format!("Invalid private vpk: {}", e)))?;
+
+    let npk = lee_core::NullifierPublicKey(npk_bytes);
+    let identity = wallet::AccountIdentity::PrivateForeign {
+        npk,
+        vpk: vpk.clone(),
+        kind: lee_core::PrivateAccountKind::Regular,
+    };
+    let account_id = identity.account_id();
+
+    Ok(ParsedForeignRecipient::PrivateForeign {
+        account_id,
+        npk,
+        vpk,
+    })
+}
+
+/// Parses native LEZ external recipient material when provided instead of an address:
+/// - Initial public key (66-char hex `SigningKeyState`, optionally prefixed with `PublicKey/`).
+/// - Private receive keys (`<npk_hex>:<vpk_hex>`, `<npk_hex>\n<vpk_hex>`, or `<npk_hex> <vpk_hex>`,
+///   optionally prefixed with `PrivateKeys/`).
+///
+/// Returns `Ok(None)` for standard Base58 addresses, `Public/...`, `Private/...`, or `.lez` names.
+pub(super) fn parse_foreign_recipient(input: &str) -> SdkResult<Option<ParsedForeignRecipient>> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    let explicit_priv_keys =
+        strip_case_insensitive_prefix(trimmed, &["privatekeys/", "private-keys:", "privatekeys:"]);
+    let priv_candidate = explicit_priv_keys.unwrap_or(trimmed);
+
+    if let Some((left, right)) = priv_candidate
+        .split_once(':')
+        .or_else(|| priv_candidate.split_once('\n'))
+        .or_else(|| priv_candidate.split_once(char::is_whitespace))
+    {
+        let left_clean = strip_hex_prefix(left);
+        let right_clean = strip_hex_prefix(right);
+        let looks_like_hex_pair = (left_clean.len() == 64 && !right_clean.is_empty())
+            && left_clean.chars().all(|c| c.is_ascii_hexdigit())
+            && right_clean.chars().all(|c| c.is_ascii_hexdigit());
+        if explicit_priv_keys.is_some() || looks_like_hex_pair {
+            return decode_private_keys_pair(left_clean, right_clean).map(Some);
+        }
+    } else if explicit_priv_keys.is_some() {
+        return Err(SdkError::InvalidArgument(
+            "Private receive keys must be formatted as '<npk_hex>:<vpk_hex>'".into(),
+        ));
+    }
+
+    let explicit_pub_key =
+        strip_case_insensitive_prefix(trimmed, &["publickey/", "public-key:", "publickey:"]);
+    let pub_candidate = strip_hex_prefix(explicit_pub_key.unwrap_or(trimmed));
+    let looks_like_initial_key_hex =
+        pub_candidate.len() == 66 && pub_candidate.chars().all(|c| c.is_ascii_hexdigit());
+
+    if explicit_pub_key.is_some() || looks_like_initial_key_hex {
+        let initial_key = pub_candidate
+            .parse::<lee_core::signing_key::SigningKeyState>()
+            .map_err(|e| SdkError::InvalidArgument(format!("Invalid initial public key: {}", e)))?;
+        let identity = wallet::AccountIdentity::public_foreign(initial_key).ok_or_else(|| {
+            SdkError::InvalidArgument(
+                "Provided key cannot be used as an account initial public key".into(),
+            )
+        })?;
+        return Ok(Some(ParsedForeignRecipient::PublicForeign {
+            account_id: identity.account_id(),
+            initial_key,
+        }));
+    }
+
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_public_foreign_initial_key_roundtrip() {
+        let secret = lee::signature::PublicAccountSecret::new([7u8; 32]);
+        let initial = lee::signature::initial_key(&secret);
+        let expected_id = AccountId::for_initial_key(&initial).expect("valid initial key");
+
+        for input in [
+            initial.to_string(),
+            format!("PublicKey/{}", initial),
+            format!("0x{}", initial),
+        ] {
+            match parse_foreign_recipient(&input).expect("parse should succeed") {
+                Some(ParsedForeignRecipient::PublicForeign {
+                    account_id,
+                    initial_key,
+                }) => {
+                    assert_eq!(account_id, expected_id);
+                    assert_eq!(initial_key, initial);
+                }
+                other => panic!("unexpected parsed variant: {:?}", other),
+            }
+        }
+    }
+
+    #[test]
+    fn parse_private_foreign_keys_roundtrip() {
+        let npk = lee_core::NullifierPublicKey([0x11; 32]);
+        let vpk = lee_core::encryption::ViewingPublicKey::from_seed(&[0x22; 32], &[0x33; 32]);
+        let npk_hex = hex::encode(npk.0);
+        let vpk_hex = hex::encode(vpk.to_bytes());
+        let expected_id =
+            AccountId::for_private_account(&npk, &vpk, &lee_core::PrivateAccountKind::Regular);
+
+        for input in [
+            format!("{}:{}", npk_hex, vpk_hex),
+            format!("{}\n{}", npk_hex, vpk_hex),
+            format!("{} {}", npk_hex, vpk_hex),
+            format!("PrivateKeys/{}:{}", npk_hex, vpk_hex),
+        ] {
+            match parse_foreign_recipient(&input).expect("parse should succeed") {
+                Some(ParsedForeignRecipient::PrivateForeign {
+                    account_id,
+                    npk: parsed_npk,
+                    vpk: parsed_vpk,
+                }) => {
+                    assert_eq!(account_id, expected_id);
+                    assert_eq!(parsed_npk, npk);
+                    assert_eq!(parsed_vpk.to_bytes(), vpk.to_bytes());
+                }
+                other => panic!("unexpected parsed variant: {:?}", other),
+            }
+        }
+    }
+
+    #[test]
+    fn standard_addresses_and_invalid_explicit_keys() {
+        let secret = lee::signature::PublicAccountSecret::new([9u8; 32]);
+        let id = AccountId::for_initial_key(&lee::signature::initial_key(&secret)).unwrap();
+        assert!(parse_foreign_recipient(&id.to_string()).unwrap().is_none());
+        assert!(
+            parse_foreign_recipient(&format!("Public/{}", id))
+                .unwrap()
+                .is_none()
+        );
+        assert!(parse_foreign_recipient("alice.lez").unwrap().is_none());
+
+        assert!(parse_foreign_recipient("PublicKey/badhex").is_err());
+        assert!(parse_foreign_recipient("PrivateKeys/deadbeef").is_err());
+        assert!(parse_foreign_recipient("PrivateKeys/deadbeef:cafe").is_err());
+    }
 }

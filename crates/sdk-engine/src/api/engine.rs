@@ -12,8 +12,6 @@ impl SdkEngine {
 
         let lns_enabled = store.state().lns_enabled;
         let verification_enabled = store.state().program_verification_enabled;
-        let initial_blocks_mined = store.state().pow_blocks_mined;
-        let initial_unbridged_balance = store.state().unbridged_l1_balance;
 
         let mut lns_config = config.lns_config.clone();
         lns_config.enabled = lns_enabled;
@@ -30,10 +28,7 @@ impl SdkEngine {
             store: Arc::new(Mutex::new(store)),
             approval_handler,
             identity_secret: Arc::new(Mutex::new(None)),
-            pow_manager: Arc::new(crate::pow::PowBridgeManager::new(
-                initial_blocks_mined,
-                initial_unbridged_balance,
-            )),
+            pow_manager: Arc::new(crate::pow::PowBridgeManager::new()),
             submitted_tx_nonces: Arc::new(dashmap::DashMap::new()),
             config,
         })
@@ -263,6 +258,45 @@ impl SdkEngine {
             return Err(SdkError::InvalidArgument("Empty account address".into()));
         }
 
+        // 0. Check native LEZ initial public key (PublicForeign) or private receive keys (PrivateForeign)
+        if let Some(foreign) = parse_foreign_recipient(trimmed)? {
+            let account_id = foreign.account_id();
+            let guard = self.wallet.lock().await;
+            let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
+            let store = self.store.lock().await;
+            let custom_labels = &store.state().account_labels;
+            let kc = wallet.storage().key_chain();
+
+            let (privacy, is_local, canonical_prefix, recipient_kind, fallback_prefix) =
+                match &foreign {
+                    ParsedForeignRecipient::PublicForeign { .. } => (
+                        AccountPrivacy::Public,
+                        kc.pub_account_secret(account_id).is_some(),
+                        "Public",
+                        "public_foreign",
+                        "Public Key",
+                    ),
+                    ParsedForeignRecipient::PrivateForeign { .. } => (
+                        AccountPrivacy::Private,
+                        is_private_account_local(kc, account_id),
+                        "Private",
+                        "private_foreign",
+                        "Private Keys",
+                    ),
+                };
+            let label = resolve_account_label(wallet, custom_labels, account_id, &privacy)
+                .or_else(|| Some(format!("{} ({})", fallback_prefix, account_id)));
+
+            return Ok(ResolvedAccountInfo {
+                account_id,
+                privacy,
+                canonical_address: format!("{}/{}", canonical_prefix, account_id),
+                label,
+                is_local,
+                recipient_kind: Some(recipient_kind.to_string()),
+            });
+        }
+
         // 1. Check LNS domain name
         if trimmed.ends_with(".lez") {
             let dest = self
@@ -282,6 +316,7 @@ impl SdkEngine {
                 canonical_address: format!("Public/{}", account_id),
                 label: Some(trimmed.to_string()),
                 is_local: false,
+                recipient_kind: Some("public".into()),
             });
         }
 
@@ -316,6 +351,12 @@ impl SdkEngine {
             .pub_account_secret(account_id)
             .is_some();
 
+        if explicit_privacy == Some(AccountPrivacy::Private) && !is_private_local {
+            return Err(SdkError::InvalidArgument(
+                "External private recipient requires private receive keys (npk:vpk)".into(),
+            ));
+        }
+
         let privacy = if let Some(p) = explicit_privacy {
             p
         } else if is_private_local {
@@ -325,9 +366,9 @@ impl SdkEngine {
         };
 
         let is_local = is_private_local || is_public_local;
-        let prefix = match privacy {
-            AccountPrivacy::Public => "Public",
-            AccountPrivacy::Private => "Private",
+        let (prefix, kind_str) = match privacy {
+            AccountPrivacy::Public => ("Public", "public"),
+            AccountPrivacy::Private => ("Private", "private"),
         };
         let canonical_address = format!("{}/{}", prefix, account_id);
 
@@ -339,6 +380,7 @@ impl SdkEngine {
             canonical_address,
             label,
             is_local,
+            recipient_kind: Some(kind_str.into()),
         })
     }
 

@@ -81,7 +81,7 @@ impl OwnerApi for SdkEngine {
         for s in &sessions {
             self.sessions.revoke(&s.id).await;
         }
-        let _ = self.pow_manager.stop_mining(&self.store);
+        let _ = self.pow_manager.stop_mining().await;
         *self.identity_secret.lock().await = None;
         *self.wallet.lock().await = None;
         let mut store = self.store.lock().await;
@@ -249,11 +249,14 @@ impl OwnerApi for SdkEngine {
             let balance = wallet.get_account_balance(account_id).await.ok();
             let label_text =
                 resolve_account_label(wallet, custom_labels, account_id, &AccountPrivacy::Public);
+            let public_key = export_public_key_hex(wallet, account_id);
             views.push(AccountView {
                 account_id,
                 privacy: AccountPrivacy::Public,
                 label: label_text,
                 balance,
+                public_key,
+                private_receive_keys: None,
             });
         }
 
@@ -265,11 +268,14 @@ impl OwnerApi for SdkEngine {
                 .private_account_state(account_id)
                 .and_then(|acc| acc.data.native_balance().ok())
                 .unwrap_or(0);
+            let private_receive_keys = export_private_receive_keys(wallet, account_id);
             views.push(AccountView {
                 account_id,
                 privacy: AccountPrivacy::Private,
                 label: label_text,
                 balance: Some(shielded_bal),
+                public_key: None,
+                private_receive_keys,
             });
         }
 
@@ -413,22 +419,22 @@ impl OwnerApi for SdkEngine {
         Ok(views)
     }
 
-    async fn pow_start_mining(&self, threads: u32) -> SdkResult<crate::pow::PowStatusView> {
+    async fn pow_start_mining(&self, _threads: u32) -> SdkResult<crate::pow::PowStatusView> {
         {
             let store = self.store.lock().await;
             if store.state().locked {
                 return Err(SdkError::WalletLocked);
             }
         }
-        Ok(self.pow_manager.start_mining(threads, self.store.clone()))
+        self.pow_manager.start_mining().await
     }
 
     async fn pow_stop_mining(&self) -> SdkResult<crate::pow::PowStatusView> {
-        Ok(self.pow_manager.stop_mining(&self.store))
+        self.pow_manager.stop_mining().await
     }
 
     async fn pow_status(&self) -> SdkResult<crate::pow::PowStatusView> {
-        Ok(self.pow_manager.status(&self.store).await)
+        Ok(self.pow_manager.status().await)
     }
 
     async fn channel_deposit(
@@ -441,7 +447,6 @@ impl OwnerApi for SdkEngine {
             &self.pow_manager,
             &self.wallet,
             &self.store,
-            &self.submitted_tx_nonces,
             recipient_id,
             amount_str,
         )

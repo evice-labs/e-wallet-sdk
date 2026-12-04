@@ -35,6 +35,8 @@ pub struct AccountViewDto {
     pub balance: Option<String>,
     pub formatted_balance: Option<String>,
     pub unit: &'static str,
+    pub public_key: Option<String>,
+    pub private_receive_keys: Option<String>,
 }
 
 pub fn format_thousand_separator(amount: u128) -> String {
@@ -67,6 +69,8 @@ impl From<&AccountView> for AccountViewDto {
             balance: view.balance.map(|b| b.to_string()),
             formatted_balance: view.balance.map(format_thousand_separator),
             unit: NATIVE_TOKEN_SYMBOL,
+            public_key: view.public_key.clone(),
+            private_receive_keys: view.private_receive_keys.clone(),
         }
     }
 }
