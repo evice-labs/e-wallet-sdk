@@ -162,9 +162,9 @@ e-wallet-sdk/
 
 #### 14. LEZ v0.4 Sequencer Client & Error Preservation (`client.rs`, `api/`)
 
-- **LEZ v0.4 Actor-Model Engine:** Targets official LEZ `v0.4.0` (`logos-execution-zone` rev `a255b42c0fc80d1cb219454a3a1f5ec3b5d92115`) directly via `TestnetSequencerClient`.
+- **LEZ v0.4 Actor-Model Engine:** Targets official LEZ `v0.4.1` (`logos-execution-zone` rev `347821138182b9daf09b5a8472ef003d959f51b2`) directly via `TestnetSequencerClient` (including `get_zone_id()` for zone-scoped transaction authentication).
 - **Full RPC Error Preservation:** Preserves `code`, `message`, and `data` in JSON-RPC errors (preventing upstream error masking), allowing granular diagnosis of on-chain sequencer rejections.
-- **Universal Account Identifier Resolution (`resolve_account` / `e_wallet_resolve_account`):** Unified resolution accepting raw Base58, prefixed `Public/...`, `Private/...`, or `*.lez` domain names, returning canonical address, privacy type, label, and local keystore ownership.
+- **Universal Account Identifier Resolution (`resolve_account` / `e_wallet_resolve_account`):** Unified resolution accepting raw Base58, prefixed `Public/...`, `Private/...`, `*.lez` domain names, initial public keys (66-char hex `SigningKeyState`), and private receive keys (`<npk_hex>:<vpk_hex>`), returning canonical address, privacy type, `recipient_kind`, label, and local keystore ownership.
 - **Shielded + Public Balance Aggregation:** Aggregates zero-knowledge circuit shielded pool and public pool balances for private accounts with formatted thousand-separator presentation.
 
 #### 15. Dynamic Fee Quoting & Gas Baseline Calibration (`api/`, `store.rs`)
@@ -184,7 +184,7 @@ e-wallet-sdk/
 ### Prerequisites
 
 - **Rust Toolchain:** Pinned to Rust 1.98.1+ via `rust-toolchain.toml`.
-- **LEZ Monorepo:** Pinned directly via Cargo Git dependencies tracking `https://github.com/logos-blockchain/logos-execution-zone` (`v0.4.0`, rev `a255b42c0fc80d1cb219454a3a1f5ec3b5d92115`), making the SDK completely standalone without requiring local sibling checkouts.
+- **LEZ Monorepo:** Pinned directly via Cargo Git dependencies tracking `https://github.com/logos-blockchain/logos-execution-zone` (`v0.4.1`, rev `347821138182b9daf09b5a8472ef003d959f51b2`), making the SDK completely standalone without requiring local sibling checkouts.
 
 ### Building & Checking
 
