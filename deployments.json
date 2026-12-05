@@ -1,7 +1,7 @@
 {
   "network": "testnet",
   "sequencer_rpc": "https://testnet.lez.logos.co",
-  "testimonial_program_header": "Public/D7ADNV9oTPsS1qT5swbLsec4SZfsHodvJqkw4QqYGMBV",
+  "testimonial_program_header": "Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak",
   "networks": {
     "standalone": {
       "sequencer_rpc": "http://127.0.0.1:3040",
@@ -9,7 +9,7 @@
     },
     "testnet": {
       "sequencer_rpc": "https://testnet.lez.logos.co",
-      "testimonial_program_header": "Public/D7ADNV9oTPsS1qT5swbLsec4SZfsHodvJqkw4QqYGMBV"
+      "testimonial_program_header": "Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak"
     }
   }
 }

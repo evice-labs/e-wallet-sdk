@@ -46,7 +46,7 @@ fn get_deployed_program() -> Option<String> {
             return Some(hdr.to_string());
         }
     }
-    Some("Public/D7ADNV9oTPsS1qT5swbLsec4SZfsHodvJqkw4QqYGMBV".to_string())
+    Some("Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak".to_string())
 }
 
 #[derive(Parser, Debug)]
@@ -109,7 +109,7 @@ async fn main() -> Result<()> {
     let program_hdr = cli
         .program
         .or_else(get_deployed_program)
-        .unwrap_or_else(|| "Public/D7ADNV9oTPsS1qT5swbLsec4SZfsHodvJqkw4QqYGMBV".into());
+        .unwrap_or_else(|| "Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak".into());
 
     let mut report = AdoptionReport {
         submission_id: sub_id.clone(),
