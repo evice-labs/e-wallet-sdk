@@ -175,8 +175,8 @@ e-wallet-sdk/
 
 #### 16. Sequencer Transaction Reconciliation (`api/`, `sdk-ffi`)
 
-- **Direct Inclusion Querying (`get_transaction_status` / `e_wallet_get_transaction_status`):** Queries sequencer block inclusion via `client.get_transaction` and checks sender nonce progression (`get_accounts_nonces`).
-- **Accurate Lifecycle States:** Distinguishes between transactions pending in the mempool (`status: "pending"`, `block_id: null`), dropped transactions (`status: "dropped"` when on-chain nonce advances past submitted nonce), and transactions committed into blocks (`status: "confirmed"`, `block_id: <u64>`).
+- **Direct Inclusion & Receipt Querying (`get_transaction_status` / `e_wallet_get_transaction_status`):** Queries sequencer block inclusion via `client.get_transaction`, execution status and fee telemetry via `client.get_transaction_receipt`, and sender nonce progression via `get_accounts_nonces`.
+- **Accurate Lifecycle States:** Distinguishes between transactions pending in the mempool (`status: "pending"`, `block_id: null`), dropped transactions (`status: "dropped"` when on-chain nonce advances past submitted nonce), committed transactions (`status: "confirmed"`, `block_id: <u64>`, returning actual `fee_paid`, `gas_exec`, `gas_stor`), and reverted on-chain transactions (`status: "failed"`, `block_id: <u64>` according to the execution receipt).
 - **Unified Engine Single Source of Truth:** Powers consistent status determination across all on-chain actions (transfers, L1 $\to$ LEZ channel bridge deposits, contract interactions) with zero mock fallbacks.
 
 ## Quick Start

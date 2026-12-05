@@ -527,7 +527,7 @@ To guarantee smooth, non-blocking desktop UX on resource-constrained hardware (e
 
 To ensure desktop user interfaces and automated reconcilers receive accurate, non-blocking transaction inclusion status, `OwnerApi::get_transaction_status` implements a typed LEZ v0.4.0 query and nonce-drop reconciliation pipeline:
 
-1. **Direct Sequencer Inclusion Check:** Queries `client.get_transaction(hash)` on `TestnetSequencerClient`. When the sequencer has included the transaction in a block, it returns the canonical `block_id`, allowing the SDK to report `status: "confirmed"` with `block_id: Some(block_id)`.
+1. **Direct Sequencer Inclusion & Receipt Check:** Queries `client.get_transaction(hash)` and `client.get_transaction_receipt(hash)` on `TestnetSequencerClient`. When the sequencer has included the transaction in a block, it returns the canonical `block_id`, inspects the receipt so reverted executions report `status: "failed"` instead of `"confirmed"`, and attaches optional receipt telemetry (`fee_paid`, `gas_exec`, `gas_stor`).
 2. **Pending & Nonce-Drop Detection:** If `get_transaction` returns `None`, the SDK compares the tracked `submitted_tx_nonces` entry against `get_accounts_nonces`. If the sender's on-chain nonce has advanced past the submitted nonce, it reports `status: "dropped"`; otherwise `status: "pending"` with `block_id: None`.
 3. **Error Propagation:** If the typed RPC query fails, the underlying `SdkError` is returned for caller diagnostics.
 4. **Desktop UI Integration:** This provides a unified, single source of truth for all transaction types requiring sequencer confirmation (L1 $\to$ LEZ Channel Bridges, Native Transfers, and Contract Calls), ensuring consistent lifecycle tracking.

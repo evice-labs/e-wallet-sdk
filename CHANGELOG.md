@@ -15,6 +15,10 @@ All notable changes to the Evice Wallet SDK are documented in this file.
   - Exported `public_key` (66-char hex `SigningKeyState` from `lee::signature::initial_key`) for public accounts and `private_receive_keys` (`<npk_hex>:<vpk_hex>`) for private accounts in `AccountView` / `AccountViewDto`.
   - Added native parsing in `parse_foreign_recipient` supporting initial public keys (`PublicForeign`, optional `PublicKey/` prefix) for first-time transfers to new external public wallets, and private receive keys (`<npk_hex>:<vpk_hex>`, `<npk_hex>\n<vpk_hex>`, `<npk_hex> <vpk_hex>`, optional `PrivateKeys/` prefix) mapped to `AccountIdentity::PrivateForeign`.
   - Exposed `"recipient_kind"` (`"public"`, `"private"`, `"public_foreign"`, `"private_foreign"`) in `ResolvedAccountInfo` and `e_wallet_resolve_account`.
+- **Receipt-Backed Transaction Status (`crates/sdk-engine/src/api/mod.rs`, `crates/sdk-engine/src/api/owner.rs`):**
+  - Extended `TransactionStatusView` with `fee_paid`, `gas_exec`, and `gas_stor`, and updated `get_transaction_status` to query `client.get_transaction_receipt` so reverted transactions report `"failed"` while preserving nonce-based `"dropped"` detection.
+- **Testnet v0.4 Testimonial Program Deployment (`programs/bin/testimonial.elf`, `deployments.json`, `crates/evidence-tool/src/main.rs`, `docs/testnet-deployment-evidence.md`):**
+  - Rebuilt `testimonial.elf` against LEZ `v0.4.1` and deployed to Testnet v0.4 at `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak`.
 
 ## [v0.3.0] - 2026-11-27
 
