@@ -478,14 +478,27 @@ impl OwnerApi for SdkEngine {
 
         if let Some(block_id) = included_block {
             self.submitted_tx_nonces.remove(&clean_hex);
+            let receipt = client.get_transaction_receipt(hash).await.ok().flatten();
+            let (status, fee_paid, gas_exec, gas_stor) = match receipt {
+                Some(r) => (
+                    if r.success { "confirmed" } else { "failed" }.to_string(),
+                    Some(r.fee.fee_base.saturating_add(r.fee.tip).to_string()),
+                    Some(r.fee.gas_exec),
+                    Some(r.fee.gas_stor),
+                ),
+                None => ("confirmed".to_string(), None, None, None),
+            };
             return Ok(TransactionStatusView {
                 tx_hash: tx_hash_str.to_string(),
-                status: "confirmed".to_string(),
+                status,
                 block_id: Some(block_id),
+                fee_paid,
+                gas_exec,
+                gas_stor,
             });
         }
 
-        // Factual mempool drop detection: if the tx is not in any block and the sender's
+        // Mempool drop detection: if the tx is not in any block and the sender's
         // on-chain nonce has already moved past `tx_nonce`, the tx was superseded/dropped.
         if let Some(entry) = self.submitted_tx_nonces.get(&clean_hex) {
             let (sender_id, tx_nonce) = *entry.value();
@@ -499,6 +512,9 @@ impl OwnerApi for SdkEngine {
                     tx_hash: tx_hash_str.to_string(),
                     status: "dropped".to_string(),
                     block_id: None,
+                    fee_paid: None,
+                    gas_exec: None,
+                    gas_stor: None,
                 });
             }
         }
@@ -507,6 +523,9 @@ impl OwnerApi for SdkEngine {
             tx_hash: tx_hash_str.to_string(),
             status: "pending".to_string(),
             block_id: None,
+            fee_paid: None,
+            gas_exec: None,
+            gas_stor: None,
         })
     }
 }

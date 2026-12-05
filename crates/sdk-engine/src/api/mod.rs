@@ -105,6 +105,12 @@ pub struct TransactionStatusView {
     pub tx_hash: String,
     pub status: String,
     pub block_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_paid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gas_exec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gas_stor: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
