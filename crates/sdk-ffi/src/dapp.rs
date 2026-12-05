@@ -736,6 +736,7 @@ pub unsafe extern "C" fn e_wallet_resolve_account(
                     "canonical_address": info.canonical_address,
                     "label": info.label,
                     "is_local": info.is_local,
+                    "recipient_kind": info.recipient_kind,
                 });
                 to_c_string(&json.to_string())
             }

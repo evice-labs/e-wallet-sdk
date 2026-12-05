@@ -2,7 +2,19 @@
 
 > **Official Evidence Report** documenting the on-chain compilation, deployment, invocation, and verification of the zkVM Testimonial Smart Contract for the Evice Wallet SDK on the public Logos Execution Zone (LEZ) testnet.
 
-## 1. Deployment Metadata Summary
+## Active Testnet v0.4 Deployment (`v0.4.1`)
+
+| Parameter                           | Value                                                                                              |
+| :---------------------------------- | :------------------------------------------------------------------------------------------------- |
+| **Network**                         | Logos Execution Zone (LEZ) Public Testnet v0.4 (`https://testnet.lez.logos.co`)                   |
+| **Deployed Program Header Account** | `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak`                                              |
+| **Payer Account**                   | `Public/H7Jz1xqkhS16JBq9LtcW1hHFXWe6smiXSwKEZURAn7en`                                              |
+| **Guest ELF Artifact**              | `programs/bin/testimonial.elf` (309 KB, compiled against `lee_core` LEZ `v0.4.1` rev `34782113`)   |
+| **Registry Entry**                  | `deployments.json` (`networks.testnet.testimonial_program_header`)                                 |
+
+## Historical Testnet v0.3 Deployment Evidence
+
+### 1. Deployment Metadata Summary (v0.3 Archive)
 
 | Parameter                           | Value                                                              |
 | :---------------------------------- | :----------------------------------------------------------------- |

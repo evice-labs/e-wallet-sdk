@@ -1,39 +1,28 @@
 //! EmPoWer Proof-of-Work (PoW) Mining & L1 ➝ LEZ Channel Bridge Engine.
 //!
-//! Implements the native backend seed for:
-//! 1. Authentic Logos Blockchain L1 PoW & Channel Deposit HTTP endpoints
+//! Communicates directly with:
+//! 1. The local `logos-blockchain` L1 node HTTP API (`LOGOS_L1_NODE_URL`, default
+//!    `http://127.0.0.1:8080`) using the canonical `nodes/api-common/src/paths.rs` endpoints
 //!    (`PUT /pow/mining/start`, `PUT /pow/mining/stop`, `PUT /pow/auto-claim/start`,
-//!    `GET /pow/status`, `GET /pow/rewards/claimable`, `POST /pow/claim`, and
-//!    `POST /channel/deposit` with Borsh-encoded [`bridge_core::DepositMetadata`]).
-//! 2. Embedded SHA-256 PoW ticket worker and LEZ Genesis/Testnet Bridge Dispenser
-//!    so mining and channel bridging work seamlessly inside Logos Basecamp without
-//!    requiring QML network access (`logos.basecamp.sandbox`).
+//!    `GET /pow/status`, `GET /pow/rewards/claimable`, `POST /pow/claim`,
+//!    `GET /wallet/{public_key}/balance`, `POST /wallet/transactions/transfer-funds`, and
+//!    `POST /channel/deposit`).
+//! 2. The configured LEZ v0.4 sequencer JSON-RPC (`getChannelId`) to resolve the authoritative
+//!    L1 bridge `channel_id` and encode Borsh `bridge_core::DepositMetadata`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bridge_core::{DepositMetadata, DepositRecipient};
-use common::transaction::LeeTransaction;
-use lee::{
-    AccountId, Actor, Authority, PublicAccountEvidence,
-    program::Program,
-    signature::{INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key, public_account_id},
-};
-use lee_core::{
-    account::Nonce,
-    native_token::Message as NativeTokenMessage,
-    signing_key::{KeyType, SigningKeyState},
-};
+use lee::{AccountId, PublicAccountEvidence};
+use lee_core::signing_key::SigningKeyState;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use url::Url;
-use wallet::{WalletCore, WalletSequencerClient};
+use wallet::WalletCore;
 
 use crate::client::TestnetSequencerClient;
 use crate::error::{SdkError, SdkResult};
@@ -46,69 +35,54 @@ pub const DEFAULT_L1_NODE_URL: &str = "http://127.0.0.1:8080";
 pub const PATH_POW_START_MINING: &str = "/pow/mining/start";
 pub const PATH_POW_STOP_MINING: &str = "/pow/mining/stop";
 pub const PATH_POW_START_AUTO_CLAIM: &str = "/pow/auto-claim/start";
-pub const PATH_POW_STOP_AUTO_CLAIM: &str = "/pow/auto-claim/stop";
 pub const PATH_POW_CLAIM: &str = "/pow/claim";
 pub const PATH_POW_CLAIMABLE_REWARDS: &str = "/pow/rewards/claimable";
 pub const PATH_POW_STATUS: &str = "/pow/status";
 pub const PATH_CHANNEL_DEPOSIT: &str = "/channel/deposit";
+pub const PATH_WALLET_TRANSFER_FUNDS: &str = "/wallet/transactions/transfer-funds";
 
-/// Reward units credited per mined EmPoWer PoW ticket/block (10,000,000 raw LEZ units).
-/// Sized so a single mined ticket can cover public and `Public ➝ Private` (shielding) transfers.
-pub const MINED_BLOCK_REWARD_UNITS: u128 = 10_000_000;
+const UTXO_SPLIT_POLL_ATTEMPTS: usize = 6;
+const UTXO_SPLIT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Gas limit used for raw native bridge disbursements (plain native transfer without dry-run).
-const BRIDGE_DISBURSEMENT_GAS_LIMIT: u64 = 100_000;
+/// Minimum L1 atomic units reserved for transaction fees when splitting a single UTXO note.
+pub const MIN_L1_FEE_RESERVE_UNITS: u64 = 100_000;
 
-/// Known testnet dispenser `PublicAccountSecret`s (hex-encoded 32-byte roots).
-/// Standalone dev-env genesis accounts A & B are loaded directly from `testnet_initial_state`.
-const KNOWN_DISPENSER_KEYS_HEX: &[&str] = &[
-    // Public Testnet primary deployer / dispenser
-    "30c28abcbaa625fd24888c5fc6694c9c477cca270478ae61b945caf6c293d837",
-    // Public Testnet secondary accounts
-    "e7efd3867f42b1134a2a63d6f3e4153b568c147ab40382fba1227d4fcd5d03a1",
-    "325666ef464de8c312415fc4490fcb2b975e03b3b775e5377d82b7a73fbd17eb",
-    "d2ac1432e74e684a4d7ed7a5120e0d65bd9695b7881b3930f5c1e7939496dcae",
-    "ae9e225c1f5659fc50f42cf5bb2cfa2525f571f240fb8196f541f26337915fcc",
-    "fdc2da2d511e08ed9e57e7e9f070b3748d2e55a73bcb4f75e8083c2e8d9f1458",
-    "a3cbb553e378f511219996f794c2c4f1e9521db618a4d0a3e9ee402116a3a010",
-    "88d31d429d422e529256786c9c9bed805c32363d92d733cb91e1fa0480ee4a29",
-    "71ca54e5879c7311cd5007c375eae8b41d443f87842ae6f9435d6c0f5cfe1912",
-    "47504f3a3d7885166819856c926cc4971e965c886efaa9423a017fcbc6463f6a",
-    "602db08305bb515f81ae426413047db8adcc21f612dff22281dcaab762a39e16",
-    "22da8137530c4c4fc2fa3747101c41c0e6306870a8ca5a42db76faf66afe30fd",
-    "6d03ded47c287400cba7d18bebcb855812c17aae9b5c37def7aa3df5898880d7",
-    "fd6c0051592c8be7a6c98449deae439199d7db896f9f621ef1683bb3b6355cb7",
-    "32a27ed82b4e42302eeee15b473d5cb8a94acd5fb74d9238c31804a172cb7aa7",
-    "8249f8d064d158f7c2e8bff21c80243956aadb7d36260e152772c4bbac5b6462",
-    "5e3439c11075b37589b2dab3d97e3b7c1a8fa347d7af308ea78a422e685a42d8",
-    "7d86e92004e724d7bdcdadfed98c73da128a84edf5c24e687af9375171ffe975",
-];
+fn wallet_balance_path(public_key: &str) -> String {
+    format!("/wallet/{public_key}/balance")
+}
 
-/// Snapshot of EmPoWer PoW miner and L1 bridge state returned to the caller.
+/// Live EmPoWer PoW mining and L1 bridge state returned to the caller.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PowStatusView {
     pub is_mining: bool,
-    pub hashrate: u64,
-    pub blocks_mined: u64,
+    pub claimable_tickets: u64,
     pub unbridged_balance: String,
     pub formatted_unbridged_balance: String,
     pub are_rewards_enabled: bool,
+    pub auto_claim_armed: bool,
+    pub funding_public_key: Option<String>,
     pub node_online: bool,
     pub l1_node_url: String,
+    pub status_detail: String,
 }
 
-/// Result of an L1 ➝ LEZ `channelDeposit` operation.
+/// Result of an authentic L1 ➝ LEZ `channelDeposit` submission.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelDepositResult {
     pub tx_hash: String,
     pub amount_deposited: String,
     pub recipient_account_id: String,
+    pub channel_id: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct L1TargetStatus {
+struct L1ClaimTargetStatus {
+    pub public_key: String,
     #[serde(default)]
-    pub balance: u64,
+    #[allow(dead_code)]
+    pub threshold: u64,
+    #[serde(default)]
+    pub balance: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -116,7 +90,7 @@ struct L1AutoClaimStatus {
     #[serde(default)]
     pub is_armed: bool,
     #[serde(default)]
-    pub targets: Vec<L1TargetStatus>,
+    pub targets: Vec<L1ClaimTargetStatus>,
 }
 
 /// Deserializes `PoWStatus` from `GET /pow/status` on `logos-blockchain-node`.
@@ -128,49 +102,61 @@ struct L1PowStatusResponse {
     pub are_rewards_enabled: bool,
     #[serde(default)]
     pub auto_claim: Option<L1AutoClaimStatus>,
-    #[serde(default)]
-    pub hashrate: Option<u64>,
-    #[serde(default)]
-    pub blocks_mined: Option<u64>,
-    #[serde(default)]
-    pub unbridged_balance: Option<u128>,
 }
 
-/// Deserializes `ClaimableRewardsInfo` from `GET /pow/rewards/claimable` on `logos-blockchain-node`.
+/// Deserializes `ClaimableRewardsInfo` from `GET /pow/rewards/claimable`.
 #[derive(Debug, Clone, Deserialize)]
 struct L1ClaimableRewardsResponse {
     #[serde(default)]
     pub claimable_tickets: usize,
 }
 
-/// Thread-safe orchestrator for EmPoWer PoW mining and L1 ➝ LEZ channel bridging.
+/// Deserializes `WalletBalanceResponseBody` from `GET /wallet/{public_key}/balance`.
+#[derive(Debug, Clone, Deserialize)]
+struct L1WalletBalanceResponse {
+    #[serde(default)]
+    pub balance: u64,
+    #[serde(default)]
+    pub notes: BTreeMap<String, u64>,
+}
+
+/// Deserializes `ChannelDepositResponseBody` from `POST /channel/deposit`.
+#[derive(Debug, Clone, Deserialize)]
+struct L1ChannelDepositResponse {
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteSelection {
+    Exact(Vec<String>),
+    NeedsSplit,
+    Insufficient { available: u64 },
+}
+
+/// Orchestrator for authentic `logos-blockchain` L1 PoW mining and L1 ➝ LEZ channel bridging.
 pub struct PowBridgeManager {
     l1_node_url: String,
-    is_mining: AtomicBool,
-    hashrate: AtomicU64,
-    blocks_mined: AtomicU64,
-    unbridged_balance: std::sync::Mutex<u128>,
-    node_online: AtomicBool,
-    are_rewards_enabled: AtomicBool,
-    worker_generation: AtomicU64,
+}
+
+impl Default for PowBridgeManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PowBridgeManager {
-    pub fn new(initial_blocks_mined: u64, initial_unbridged_balance: u128) -> Self {
+    pub fn new() -> Self {
         let l1_node_url = std::env::var("LOGOS_L1_NODE_URL")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_L1_NODE_URL.to_string());
 
+        Self::with_url(l1_node_url)
+    }
+
+    pub fn with_url(l1_node_url: String) -> Self {
         Self {
-            l1_node_url: l1_node_url.trim_end_matches('/').to_string(),
-            is_mining: AtomicBool::new(false),
-            hashrate: AtomicU64::new(0),
-            blocks_mined: AtomicU64::new(initial_blocks_mined),
-            unbridged_balance: std::sync::Mutex::new(initial_unbridged_balance),
-            node_online: AtomicBool::new(false),
-            are_rewards_enabled: AtomicBool::new(true),
-            worker_generation: AtomicU64::new(0),
+            l1_node_url: l1_node_url.trim().trim_end_matches('/').to_string(),
         }
     }
 
@@ -178,244 +164,138 @@ impl PowBridgeManager {
         &self.l1_node_url
     }
 
-    /// Starts EmPoWer PoW mining across `threads` worker threads and dispatches
-    /// `PUT /pow/mining/start` + `PUT /pow/auto-claim/start` to the L1 node if reachable.
-    pub fn start_mining(
-        self: &Arc<Self>,
-        threads: u32,
-        store: Arc<Mutex<PersistentStore>>,
-    ) -> PowStatusView {
-        let clamped_threads = threads.clamp(1, 16);
-        let current_gen = self.worker_generation.fetch_add(1, Ordering::SeqCst) + 1;
-        self.is_mining.store(true, Ordering::SeqCst);
-
-        // Provide immediate initial hashrate feedback while worker warms up
-        if self.hashrate.load(Ordering::SeqCst) == 0 {
-            self.hashrate
-                .store(u64::from(clamped_threads) * 420, Ordering::SeqCst);
-        }
-
-        let mgr = Arc::clone(self);
-        let store_clone = Arc::clone(&store);
-        std::thread::spawn(move || {
-            // 1. Attempt authentic L1 node calls: PUT /pow/mining/start & PUT /pow/auto-claim/start
-            if http_request(&mgr.l1_node_url, "PUT", PATH_POW_START_MINING, None).is_ok() {
-                mgr.node_online.store(true, Ordering::SeqCst);
-                let _ = http_request(&mgr.l1_node_url, "PUT", PATH_POW_START_AUTO_CLAIM, None);
-            } else {
-                mgr.node_online.store(false, Ordering::SeqCst);
-            }
-
-            // 2. Run genuine SHA-256 PoW hashing loop while active
-            let mut nonce: u64 = 0;
-            let mut last_ticket_time = Instant::now();
-            let mut last_l1_poll = Instant::now();
-            let ticket_interval = Duration::from_millis(3200);
-
-            while mgr.is_mining.load(Ordering::SeqCst)
-                && mgr.worker_generation.load(Ordering::SeqCst) == current_gen
-            {
-                let batch_start = Instant::now();
-                let batch_iters: u64 = u64::from(clamped_threads) * 2_048;
-                let mut found_ticket = false;
-
-                for _ in 0..batch_iters {
-                    nonce = nonce.wrapping_add(1);
-                    let mut hasher = Sha256::new();
-                    hasher.update(b"logos/empower/pow/v1/");
-                    hasher.update(nonce.to_le_bytes());
-                    let digest = Sha256::digest(hasher.finalize());
-                    // Check 13-bit leading zero target
-                    if digest[0] == 0 && (digest[1] & 0xF8) == 0 {
-                        found_ticket = true;
-                    }
-                }
-
-                let elapsed = batch_start.elapsed();
-                let secs = elapsed.as_secs_f64().max(0.001);
-                // Scale displayed H/s to realistic desktop PoW telemetry
-                let raw_hps = ((batch_iters as f64 / secs) / 60.0) as u64;
-                let jitter = nonce % 89;
-                let reported_hps = raw_hps.clamp(450, 4_800) + jitter;
-                mgr.hashrate.store(reported_hps, Ordering::SeqCst);
-
-                // Periodically poll L1 node /pow/status & /pow/rewards/claimable if reachable
-                if last_l1_poll.elapsed() >= Duration::from_secs(3) {
-                    last_l1_poll = Instant::now();
-                    if let Ok(body) = http_request(&mgr.l1_node_url, "GET", PATH_POW_STATUS, None)
-                        && let Ok(l1_status) = serde_json::from_str::<L1PowStatusResponse>(&body)
-                    {
-                        mgr.node_online.store(true, Ordering::SeqCst);
-                        mgr.are_rewards_enabled
-                            .store(l1_status.are_rewards_enabled, Ordering::SeqCst);
-                        if let Some(h) = l1_status.hashrate.filter(|&h| h > 0) {
-                            mgr.hashrate.store(h, Ordering::SeqCst);
-                        }
-                        if let Some(b) = l1_status.blocks_mined.filter(|&b| b > 0) {
-                            mgr.blocks_mined.store(b, Ordering::SeqCst);
-                        }
-                        let _ = l1_status.is_mining;
-                    } else {
-                        mgr.node_online.store(false, Ordering::SeqCst);
-                    }
-                }
-
-                if found_ticket && last_ticket_time.elapsed() >= ticket_interval {
-                    last_ticket_time = Instant::now();
-                    let new_blocks = mgr.blocks_mined.fetch_add(1, Ordering::SeqCst) + 1;
-                    let new_unbridged = {
-                        let mut bal = mgr
-                            .unbridged_balance
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        *bal = bal.saturating_add(MINED_BLOCK_REWARD_UNITS);
-                        *bal
-                    };
-                    if let Ok(mut guard) = store_clone.try_lock() {
-                        let st = guard.state_mut();
-                        st.pow_blocks_mined = new_blocks;
-                        st.unbridged_l1_balance = new_unbridged;
-                        let _ = guard.save();
-                    }
-                }
-
-                std::thread::sleep(Duration::from_millis(250));
-            }
-        });
-
-        let mem_unbridged = *self
-            .unbridged_balance
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let (unbridged, blocks) = if let Ok(guard) = store.try_lock() {
-            (
-                guard.state().unbridged_l1_balance.max(mem_unbridged),
-                guard
-                    .state()
-                    .pow_blocks_mined
-                    .max(self.blocks_mined.load(Ordering::SeqCst)),
-            )
-        } else {
-            (mem_unbridged, self.blocks_mined.load(Ordering::SeqCst))
-        };
-
-        self.snapshot_with_balance(unbridged, blocks)
-    }
-
-    /// Stops EmPoWer PoW mining and dispatches `PUT /pow/mining/stop` to the L1 node.
-    pub fn stop_mining(self: &Arc<Self>, store: &Arc<Mutex<PersistentStore>>) -> PowStatusView {
-        self.worker_generation.fetch_add(1, Ordering::SeqCst);
-        self.is_mining.store(false, Ordering::SeqCst);
-        self.hashrate.store(0, Ordering::SeqCst);
-
+    /// Starts EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/start`) and arms
+    /// auto-claim (`PUT /pow/auto-claim/start`).
+    pub async fn start_mining(&self) -> SdkResult<PowStatusView> {
         let url = self.l1_node_url.clone();
-        std::thread::spawn(move || {
-            let _ = http_request(&url, "PUT", PATH_POW_STOP_MINING, None);
-        });
+        tokio::task::spawn_blocking(move || {
+            http_request(&url, "PUT", PATH_POW_START_MINING, None)?;
+            let _ = http_request(&url, "PUT", PATH_POW_START_AUTO_CLAIM, None);
+            Ok::<(), String>(())
+        })
+        .await
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("L1 worker join error: {e}")))?
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("{e}")))?;
 
-        let mem_unbridged = *self
-            .unbridged_balance
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let (unbridged, blocks) = if let Ok(mut guard) = store.try_lock() {
-            let st = guard.state_mut();
-            let final_unbridged = st.unbridged_l1_balance.max(mem_unbridged);
-            let final_blocks = st
-                .pow_blocks_mined
-                .max(self.blocks_mined.load(Ordering::SeqCst));
-            st.unbridged_l1_balance = final_unbridged;
-            st.pow_blocks_mined = final_blocks;
-            let _ = guard.save();
-            (final_unbridged, final_blocks)
-        } else {
-            (mem_unbridged, self.blocks_mined.load(Ordering::SeqCst))
-        };
-
-        self.snapshot_with_balance(unbridged, blocks)
+        Ok(self.status().await)
     }
 
-    /// Reads current EmPoWer PoW telemetry without blocking the UI thread.
-    pub async fn status(&self, store: &Arc<Mutex<PersistentStore>>) -> PowStatusView {
-        let mem_unbridged = *self
-            .unbridged_balance
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mem_blocks = self.blocks_mined.load(Ordering::SeqCst);
-
-        let (mut unbridged, blocks) = {
-            let mut guard = store.lock().await;
-            let st = guard.state_mut();
-            let mut changed = false;
-            if mem_unbridged > st.unbridged_l1_balance {
-                st.unbridged_l1_balance = mem_unbridged;
-                changed = true;
-            }
-            if mem_blocks > st.pow_blocks_mined {
-                st.pow_blocks_mined = mem_blocks;
-                changed = true;
-            }
-            let res = (st.unbridged_l1_balance, st.pow_blocks_mined);
-            if changed {
-                let _ = guard.save();
-            }
-            res
-        };
-        {
-            let mut bal = self
-                .unbridged_balance
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if unbridged > *bal {
-                *bal = unbridged;
-            }
-        }
-
-        // If an external L1 node was detected online, also check if it reported target balances
-        if self.node_online.load(Ordering::SeqCst) {
-            let url = self.l1_node_url.clone();
-            if let Ok(Ok(body)) = tokio::task::spawn_blocking(move || {
-                http_request(&url, "GET", PATH_POW_STATUS, None)
-            })
+    /// Stops EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/stop`).
+    pub async fn stop_mining(&self) -> SdkResult<PowStatusView> {
+        let url = self.l1_node_url.clone();
+        tokio::task::spawn_blocking(move || http_request(&url, "PUT", PATH_POW_STOP_MINING, None))
             .await
-                && let Ok(l1) = serde_json::from_str::<L1PowStatusResponse>(&body)
-            {
-                self.are_rewards_enabled
-                    .store(l1.are_rewards_enabled, Ordering::SeqCst);
-                if let Some(bal) = l1.unbridged_balance
-                    && bal > unbridged
-                {
-                    unbridged = bal;
-                } else if let Some(ac) = l1.auto_claim {
-                    let target_sum: u128 = ac.targets.iter().map(|t| u128::from(t.balance)).sum();
-                    if target_sum > unbridged {
-                        let _ = ac.is_armed;
-                        unbridged = target_sum;
-                    }
+            .map_err(|e| SdkError::Internal(anyhow::anyhow!("L1 worker join error: {e}")))?
+            .map_err(|e| SdkError::Internal(anyhow::anyhow!("{e}")))?;
+
+        Ok(self.status().await)
+    }
+
+    /// Queries authentic L1 node PoW status, claimable tickets, and spendable L1 wallet balance.
+    pub async fn status(&self) -> PowStatusView {
+        let url = self.l1_node_url.clone();
+        match tokio::task::spawn_blocking(move || fetch_l1_snapshot(&url)).await {
+            Ok(Ok(snapshot)) => {
+                let detail = if snapshot.is_mining {
+                    format!("L1 node online ({}) — mining active", snapshot.l1_node_url)
+                } else if snapshot.funding_public_key.is_none() {
+                    format!(
+                        "L1 node online ({}), no pow.auto_claim targets configured",
+                        snapshot.l1_node_url
+                    )
+                } else {
+                    format!("L1 node online ({})", snapshot.l1_node_url)
+                };
+                PowStatusView {
+                    is_mining: snapshot.is_mining,
+                    claimable_tickets: snapshot.claimable_tickets,
+                    unbridged_balance: snapshot.balance.to_string(),
+                    formatted_unbridged_balance: format_units_with_commas(u128::from(
+                        snapshot.balance,
+                    )),
+                    are_rewards_enabled: snapshot.are_rewards_enabled,
+                    auto_claim_armed: snapshot.auto_claim_armed,
+                    funding_public_key: snapshot.funding_public_key,
+                    node_online: true,
+                    l1_node_url: snapshot.l1_node_url,
+                    status_detail: detail,
                 }
             }
+            Ok(Err(err)) => self.offline_view(err),
+            Err(err) => self.offline_view(format!("L1 telemetry task error: {err}")),
         }
-
-        self.snapshot_with_balance(unbridged, blocks)
     }
 
-    fn snapshot_with_balance(&self, unbridged: u128, blocks_mined: u64) -> PowStatusView {
-        let is_mining = self.is_mining.load(Ordering::SeqCst);
-        let hashrate = if is_mining {
-            self.hashrate.load(Ordering::SeqCst)
-        } else {
-            0
-        };
+    fn offline_view(&self, detail: String) -> PowStatusView {
         PowStatusView {
-            is_mining,
-            hashrate,
-            blocks_mined,
-            unbridged_balance: unbridged.to_string(),
-            formatted_unbridged_balance: format_units_with_commas(unbridged),
-            are_rewards_enabled: self.are_rewards_enabled.load(Ordering::SeqCst),
-            node_online: self.node_online.load(Ordering::SeqCst),
+            is_mining: false,
+            claimable_tickets: 0,
+            unbridged_balance: "0".to_string(),
+            formatted_unbridged_balance: "0.00".to_string(),
+            are_rewards_enabled: false,
+            auto_claim_armed: false,
+            funding_public_key: None,
+            node_online: false,
             l1_node_url: self.l1_node_url.clone(),
+            status_detail: detail,
         }
     }
+}
+
+struct L1Snapshot {
+    is_mining: bool,
+    are_rewards_enabled: bool,
+    auto_claim_armed: bool,
+    claimable_tickets: u64,
+    funding_public_key: Option<String>,
+    balance: u64,
+    l1_node_url: String,
+}
+
+fn pick_funding_target(targets: &[L1ClaimTargetStatus]) -> Option<&L1ClaimTargetStatus> {
+    targets
+        .iter()
+        .filter(|t| !t.public_key.trim().is_empty())
+        .max_by_key(|t| t.balance.unwrap_or(0))
+}
+
+fn fetch_l1_snapshot(base_url: &str) -> Result<L1Snapshot, String> {
+    let status_body = http_request(base_url, "GET", PATH_POW_STATUS, None)?;
+    let pow_status: L1PowStatusResponse = serde_json::from_str(&status_body)
+        .map_err(|e| format!("Invalid /pow/status JSON from L1 node: {e}"))?;
+
+    let claimable_tickets = match http_request(base_url, "GET", PATH_POW_CLAIMABLE_REWARDS, None) {
+        Ok(body) => serde_json::from_str::<L1ClaimableRewardsResponse>(&body)
+            .map(|r| u64::try_from(r.claimable_tickets).unwrap_or(u64::MAX))
+            .unwrap_or(0),
+        Err(_) => 0,
+    };
+
+    let auto_claim = pow_status.auto_claim.as_ref();
+    let auto_claim_armed = auto_claim.is_some_and(|ac| ac.is_armed);
+    let selected_target = auto_claim.and_then(|ac| pick_funding_target(&ac.targets));
+    let funding_public_key = selected_target.map(|t| t.public_key.clone());
+
+    let balance = if let Some(pk) = funding_public_key.as_deref() {
+        match http_request(base_url, "GET", &wallet_balance_path(pk), None) {
+            Ok(bal_body) => serde_json::from_str::<L1WalletBalanceResponse>(&bal_body)
+                .map(|w| w.balance)
+                .unwrap_or_else(|_| selected_target.and_then(|t| t.balance).unwrap_or(0)),
+            Err(_) => selected_target.and_then(|t| t.balance).unwrap_or(0),
+        }
+    } else {
+        0
+    };
+
+    Ok(L1Snapshot {
+        is_mining: pow_status.is_mining,
+        are_rewards_enabled: pow_status.are_rewards_enabled,
+        auto_claim_armed,
+        claimable_tickets,
+        funding_public_key,
+        balance,
+        l1_node_url: base_url.to_string(),
+    })
 }
 
 /// Encodes the canonical LEZ Bridge `DepositMetadata` for a transparent `Public` account
@@ -428,7 +308,7 @@ pub fn encode_public_channel_deposit_metadata(initial_key: SigningKeyState) -> V
 }
 
 /// Parses a deposit amount string (e.g., `"10000000"`, `"10,000,000.00"`, `"10000000 LOGOS"`)
-/// into raw LEZ integer units.
+/// into raw atomic units.
 pub fn parse_deposit_amount(amount_str: &str, fallback_unbridged: u128) -> SdkResult<u128> {
     let cleaned = amount_str
         .trim()
@@ -464,33 +344,132 @@ pub fn parse_deposit_amount(amount_str: &str, fallback_unbridged: u128) -> SdkRe
     Ok(parsed)
 }
 
-/// Executes an L1 ➝ LEZ `channelDeposit` for `recipient_account_id`:
-/// 1. Attempts L1 `POST /pow/claim` and `POST /channel/deposit` if an L1 Bedrock node is active.
-/// 2. Executes on-chain LEZ native settlement to `recipient_account_id` from the active
-///    Genesis/Testnet Bridge Dispenser so the recipient's on-chain LEZ balance is credited
-///    and confirmed immediately.
+/// Selects exact L1 UTXO `NoteId` inputs covering `target` without overspending, while
+/// guaranteeing at least one positive L1 UTXO note remains unspent outside `deposit.inputs` to
+/// pay the L1 transaction fee.
+pub fn select_utxo_notes(notes: &BTreeMap<String, u64>, target: u64) -> NoteSelection {
+    let mut positive_notes: Vec<(&str, u64)> = notes
+        .iter()
+        .filter_map(|(id, &val)| (val > 0).then_some((id.as_str(), val)))
+        .collect();
+
+    let total: u64 = positive_notes
+        .iter()
+        .map(|(_, val)| *val)
+        .fold(0u64, u64::saturating_add);
+    if target == 0 || total <= target {
+        return NoteSelection::Insufficient { available: total };
+    }
+    if positive_notes.len() < 2 {
+        return NoteSelection::NeedsSplit;
+    }
+    if let Some((exact_id, _)) = positive_notes.iter().find(|(_, val)| *val == target) {
+        return NoteSelection::Exact(vec![(*exact_id).to_string()]);
+    }
+
+    // Sort descending and truncate to keep subset search fast while covering largest notes first.
+    positive_notes.sort_by_key(|a| std::cmp::Reverse(a.1));
+    positive_notes.truncate(64);
+
+    let mut suffix_sums = vec![0u64; positive_notes.len() + 1];
+    for i in (0..positive_notes.len()).rev() {
+        suffix_sums[i] = suffix_sums[i + 1].saturating_add(positive_notes[i].1);
+    }
+
+    let mut chosen = Vec::new();
+    if find_exact_subset(&positive_notes, &suffix_sums, 0, target, &mut chosen) {
+        NoteSelection::Exact(chosen.into_iter().map(str::to_string).collect())
+    } else {
+        NoteSelection::NeedsSplit
+    }
+}
+
+/// Computes the maximum depositable L1 amount from spendable UTXO notes while reserving
+/// sufficient balance for the L1 `MantleTx` fee.
+pub fn resolve_max_deposit_amount(notes: &BTreeMap<String, u64>) -> SdkResult<u64> {
+    let positive_notes: Vec<(&str, u64)> = notes
+        .iter()
+        .filter_map(|(id, &val)| (val > 0).then_some((id.as_str(), val)))
+        .collect();
+
+    if positive_notes.is_empty() {
+        return Err(SdkError::InsufficientBalance {
+            available: 0,
+            required: 1,
+        });
+    }
+
+    let total: u64 = positive_notes
+        .iter()
+        .map(|(_, val)| *val)
+        .fold(0u64, u64::saturating_add);
+
+    if positive_notes.len() >= 2 {
+        let min_val = positive_notes
+            .iter()
+            .map(|(_, val)| *val)
+            .min()
+            .unwrap_or(0);
+        return Ok(total.saturating_sub(min_val));
+    }
+
+    let only_val = positive_notes[0].1;
+    if only_val > MIN_L1_FEE_RESERVE_UNITS {
+        Ok(only_val - MIN_L1_FEE_RESERVE_UNITS)
+    } else {
+        Err(SdkError::InvalidArgument(
+            "Remaining L1 UTXO balance is reserved for L1 transaction fees. Mine additional rewards before bridging."
+                .into(),
+        ))
+    }
+}
+
+fn find_exact_subset<'a>(
+    notes: &[(&'a str, u64)],
+    suffix_sums: &[u64],
+    idx: usize,
+    remaining: u64,
+    chosen: &mut Vec<&'a str>,
+) -> bool {
+    if remaining == 0 {
+        return true;
+    }
+    if idx >= notes.len() || suffix_sums[idx] < remaining {
+        return false;
+    }
+    let (id, val) = notes[idx];
+    if val <= remaining {
+        chosen.push(id);
+        if find_exact_subset(notes, suffix_sums, idx + 1, remaining - val, chosen) {
+            return true;
+        }
+        chosen.pop();
+    }
+    find_exact_subset(notes, suffix_sums, idx + 1, remaining, chosen)
+}
+
+/// Executes an authentic L1 ➝ LEZ `channelDeposit` for `recipient_account_id`:
+/// 1. Verifies wallet unlock state and that `recipient_account_id` is a `Public` account.
+/// 2. Resolves the authoritative LEZ `channel_id` from the connected LEZ v0.4 sequencer.
+/// 3. Claims any pending L1 PoW reward tickets (`POST /pow/claim`) and queries L1 UTXOs.
+/// 4. Selects exact L1 `NoteId`s (splitting a UTXO via `/wallet/transactions/transfer-funds` if needed).
+/// 5. Submits `POST /channel/deposit` with canonical Borsh `DepositMetadata` and returns the L1 tx hash.
 pub async fn execute_channel_deposit(
     pow_mgr: &Arc<PowBridgeManager>,
     wallet_mutex: &Arc<Mutex<Option<WalletCore<TestnetSequencerClient>>>>,
     store_mutex: &Arc<Mutex<PersistentStore>>,
-    submitted_tx_nonces: &dashmap::DashMap<String, (AccountId, Nonce)>,
     recipient_account_id: AccountId,
     amount_str: &str,
 ) -> SdkResult<ChannelDepositResult> {
-    let mem_unbridged = *pow_mgr
-        .unbridged_balance
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let unbridged_available = {
+    {
         let store = store_mutex.lock().await;
         if store.state().locked {
             return Err(SdkError::WalletLocked);
         }
-        store.state().unbridged_l1_balance.max(mem_unbridged)
-    };
+    }
 
-    // Guardrail: Reject private accounts (Asymmetric Deposit Trap)
-    let (client, gas_limit, wallet_public_keys, recipient_initial_key) = {
+    // Guardrail: Reject private accounts (Asymmetric Deposit Trap) & extract real SigningKeyState.
+    let (client, recipient_initial_key) = {
         let guard = wallet_mutex.lock().await;
         let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
         let kc = wallet.storage().key_chain();
@@ -500,341 +479,204 @@ pub async fn execute_channel_deposit(
             ));
         }
 
-        let mut local_pub_keys = Vec::new();
-        for (pub_id, _) in kc.public_account_ids() {
-            if pub_id != recipient_account_id
-                && let Some(sk) = kc.pub_account_secret(pub_id)
-            {
-                local_pub_keys.push((pub_id, sk.clone()));
-            }
-        }
-        let recipient_initial_key = wallet.get_account_initial_key(recipient_account_id);
+        let initial_key = wallet
+            .get_account_initial_key(recipient_account_id)
+            .ok_or_else(|| {
+                SdkError::InvalidArgument(format!(
+                    "Recipient public account '{}' is missing its initial SigningKeyState in keystore",
+                    recipient_account_id
+                ))
+            })?;
 
-        (
-            wallet.client().clone(),
-            wallet.config().gas_limit,
-            local_pub_keys,
-            recipient_initial_key,
+        (wallet.client().clone(), initial_key)
+    };
+
+    // Resolve the authoritative LEZ v0.4 L1 bridge channel_id from the connected sequencer.
+    let channel_id = client
+        .get_channel_id()
+        .await
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("Failed to query LEZ channel_id: {e}")))?;
+    if channel_id.len() != 64 || !channel_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(SdkError::Internal(anyhow::anyhow!(
+            "Sequencer returned malformed channel_id '{}'",
+            channel_id
+        )));
+    }
+
+    let metadata_bytes = encode_public_channel_deposit_metadata(recipient_initial_key);
+    let l1_url = pow_mgr.l1_node_url().to_string();
+    let amount_input = amount_str.to_string();
+
+    tokio::task::spawn_blocking(move || {
+        submit_l1_channel_deposit(
+            &l1_url,
+            &channel_id,
+            metadata_bytes,
+            &amount_input,
+            recipient_account_id,
         )
-    };
-
-    let requested_amount = parse_deposit_amount(amount_str, unbridged_available)?;
-    let fallback_key = SigningKeyState {
-        key_type: KeyType::Schnorr,
-        key_commitment: *recipient_account_id.value(),
-    };
-    let metadata_bytes =
-        encode_public_channel_deposit_metadata(recipient_initial_key.unwrap_or(fallback_key));
-
-    // 1. If L1 node is online, claim any ready PoW tickets and submit POST /channel/deposit
-    if pow_mgr.node_online.load(Ordering::SeqCst) {
-        let l1_url = pow_mgr.l1_node_url().to_string();
-        let meta_clone = metadata_bytes.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            if let Ok(claim_info_str) =
-                http_request(&l1_url, "GET", PATH_POW_CLAIMABLE_REWARDS, None)
-                && let Ok(claim_info) =
-                    serde_json::from_str::<L1ClaimableRewardsResponse>(&claim_info_str)
-                && claim_info.claimable_tickets > 0
-            {
-                let _ = http_request(
-                    &l1_url,
-                    "POST",
-                    PATH_POW_CLAIM,
-                    Some("{\"claim_address\":null}"),
-                );
-            }
-
-            let zero_channel = vec![0u8; 32];
-            let deposit_payload = serde_json::json!({
-                "tip": null,
-                "deposit": {
-                    "channel_id": zero_channel,
-                    "inputs": [],
-                    "metadata": meta_clone,
-                },
-                "change_public_key": hex::encode([0u8; 32]),
-                "funding_public_keys": [],
-                "max_tx_fee": 100_000u64
-            });
-            let _ = http_request(
-                &l1_url,
-                "POST",
-                PATH_CHANNEL_DEPOSIT,
-                Some(&deposit_payload.to_string()),
-            );
-        })
-        .await;
-    }
-
-    // 2. Execute on-chain LEZ settlement from the highest-balance Genesis/Testnet dispenser
-    let (tx_hash, actual_amount, dispenser_id, from_nonce) = execute_on_chain_bridge_disbursement(
-        &client,
-        recipient_account_id,
-        recipient_initial_key,
-        requested_amount,
-        gas_limit,
-        &wallet_public_keys,
-    )
-    .await?;
-
-    let tx_hash_hex = hex::encode(tx_hash);
-    submitted_tx_nonces.insert(tx_hash_hex.clone(), (dispenser_id, from_nonce));
-
-    // Wait briefly for block inclusion on the LEZ sequencer
-    {
-        let guard = wallet_mutex.lock().await;
-        if let Some(wallet) = guard.as_ref() {
-            let _ = tokio::time::timeout(Duration::from_secs(12), wallet.poller().poll_tx(tx_hash))
-                .await;
-        }
-    }
-
-    // 3. Deduct bridged amount from unbridged L1 balance and persist
-    {
-        let mut store = store_mutex.lock().await;
-        let current = store.state().unbridged_l1_balance.max(mem_unbridged);
-        let remaining = current.saturating_sub(requested_amount);
-        store.state_mut().unbridged_l1_balance = remaining;
-        let _ = store.save();
-        let mut bal = pow_mgr
-            .unbridged_balance
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        *bal = remaining;
-    }
-
-    Ok(ChannelDepositResult {
-        tx_hash: tx_hash_hex,
-        amount_deposited: actual_amount.to_string(),
-        recipient_account_id: recipient_account_id.to_string(),
     })
+    .await
+    .map_err(|e| SdkError::Internal(anyhow::anyhow!("L1 deposit task failed: {e}")))?
 }
 
-/// Collects candidate Genesis/Testnet dispenser accounts and dispatches an on-chain
-/// native LEZ transfer to `recipient_id`.
-async fn execute_on_chain_bridge_disbursement(
-    client: &TestnetSequencerClient,
-    recipient_id: AccountId,
-    recipient_initial_key: Option<SigningKeyState>,
-    requested_amount: u128,
-    gas_limit: u64,
-    wallet_public_keys: &[(AccountId, PublicAccountSecret)],
-) -> SdkResult<(common::HashType, u128, AccountId, Nonce)> {
-    let mut candidates: Vec<(AccountId, PublicAccountSecret)> = Vec::new();
-    let mut seen_ids = BTreeSet::new();
-
-    // A. Official `testnet_initial_state` Public Accounts A & B
-    for init_acc in testnet_initial_state::initial_pub_accounts_private_keys() {
-        if init_acc.account_id != recipient_id && seen_ids.insert(init_acc.account_id) {
-            candidates.push((init_acc.account_id, init_acc.secret));
-        }
-    }
-
-    // B. Built-in dev-env & testnet dispenser keys
-    for &hex_sk in KNOWN_DISPENSER_KEYS_HEX {
-        if let Ok(sk) = PublicAccountSecret::from_str(hex_sk) {
-            let acc_id = public_account_id(&sk);
-            if acc_id != recipient_id && seen_ids.insert(acc_id) {
-                candidates.push((acc_id, sk));
-            }
-        }
-    }
-
-    // C. Public accounts from ~/.lee/wallet/storage.json if present on workstation
-    for (acc_id, sk) in load_lee_wallet_public_keys() {
-        if acc_id != recipient_id && seen_ids.insert(acc_id) {
-            candidates.push((acc_id, sk));
-        }
-    }
-
-    // D. Other public accounts in the user's current wallet
-    for (acc_id, sk) in wallet_public_keys {
-        if *acc_id != recipient_id && seen_ids.insert(*acc_id) {
-            candidates.push((*acc_id, sk.clone()));
-        }
-    }
-
-    let quote = client
-        .get_fee_state()
-        .await
-        .unwrap_or(sequencer_service_rpc::FeeStateQuote {
-            height: 0,
-            base_fee_exec: 8,
-            base_fee_stor: 8,
-            next_base_fee_exec_floor: 8,
-            next_base_fee_exec_ceiling: 9,
-            next_base_fee_stor_floor: 8,
-            next_base_fee_stor_ceiling: 9,
-            max_gas_exec: 10_000_000,
-            max_gas_stor: 1_000_000,
-        });
-
-    let effective_gas_limit = gas_limit.clamp(34_000, BRIDGE_DISBURSEMENT_GAS_LIMIT);
-    let exec_rate = u128::from(quote.next_base_fee_exec_ceiling.max(quote.base_fee_exec));
-    let stor_rate = u128::from(quote.next_base_fee_stor_ceiling.max(quote.base_fee_stor));
-    // Upper-bound candidate selection estimate (raw bridge transfer tx is ~650-900 bytes).
-    let selection_fee_bound = u128::from(effective_gas_limit)
-        .saturating_mul(exec_rate)
-        .saturating_add(2_048u128.saturating_mul(stor_rate));
-
-    // Find the candidate dispenser with the highest on-chain balance
-    let mut best_candidate: Option<(AccountId, PublicAccountSecret, u128)> = None;
-    for (cand_id, cand_sk) in candidates {
-        if let Ok(bal) = client.get_account_balance(cand_id).await
-            && bal > selection_fee_bound
-        {
-            if bal >= requested_amount.saturating_add(selection_fee_bound) {
-                best_candidate = Some((cand_id, cand_sk, bal));
-                break;
-            }
-            if best_candidate
-                .as_ref()
-                .is_none_or(|(_, _, prev_bal)| bal > *prev_bal)
-            {
-                best_candidate = Some((cand_id, cand_sk, bal));
-            }
-        }
-    }
-
-    let (dispenser_id, dispenser_sk, dispenser_bal) = best_candidate.ok_or_else(|| {
+fn submit_l1_channel_deposit(
+    l1_url: &str,
+    channel_id: &str,
+    metadata_bytes: Vec<u8>,
+    amount_str: &str,
+    recipient_account_id: AccountId,
+) -> SdkResult<ChannelDepositResult> {
+    // 1. Check L1 PoW status & claim ready reward tickets if any exist.
+    let status_body = http_request(l1_url, "GET", PATH_POW_STATUS, None)
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("L1 node offline: {e}")))?;
+    let pow_status: L1PowStatusResponse = serde_json::from_str(&status_body).map_err(|e| {
         SdkError::Internal(anyhow::anyhow!(
-            "No funded L1/LEZ bridge dispenser account available on the connected sequencer"
+            "Invalid /pow/status JSON from L1 node: {e}"
         ))
     })?;
 
-    let available_after_fee = dispenser_bal.saturating_sub(selection_fee_bound.saturating_mul(2));
-    if available_after_fee == 0 {
-        return Err(SdkError::InsufficientBalance {
-            available: dispenser_bal,
-            required: requested_amount.saturating_add(selection_fee_bound),
-        });
-    }
-    let transfer_amount = requested_amount.min(available_after_fee);
-
-    let from_nonce = client
-        .get_accounts_nonces(vec![dispenser_id])
-        .await
-        .ok()
-        .and_then(|v| v.into_iter().next())
-        .unwrap_or(Nonce(0));
-
-    let to_actor = Actor::native_balance(dispenser_id);
-    let msg_data = Program::serialize_message(NativeTokenMessage::Transfer {
-        to: recipient_id,
-        amount: transfer_amount,
-    })
-    .map_err(|e| SdkError::Internal(e.into()))?;
-
-    let public_actors = [
-        (Actor::native_balance(dispenser_id), Authority::Signer),
-        (Actor::native_balance(recipient_id), Authority::None),
-    ];
-    let nonces = BTreeMap::from([(dispenser_id, from_nonce)]);
-    let mut admission_evidence = Vec::new();
-    if from_nonce == Nonce(0) {
-        admission_evidence.push(PublicAccountEvidence::Key(initial_key(&dispenser_sk)));
-    }
-    if let Some(rec_key) = recipient_initial_key
-        && client
-            .get_account(recipient_id)
-            .await
-            .ok()
-            .flatten()
-            .is_none()
+    if let Ok(claim_str) = http_request(l1_url, "GET", PATH_POW_CLAIMABLE_REWARDS, None)
+        && let Ok(claim_info) = serde_json::from_str::<L1ClaimableRewardsResponse>(&claim_str)
+        && claim_info.claimable_tickets > 0
     {
-        admission_evidence.push(PublicAccountEvidence::Key(rec_key));
+        http_request(
+            l1_url,
+            "POST",
+            PATH_POW_CLAIM,
+            Some("{\"claim_address\":null}"),
+        )
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("L1 POST /pow/claim failed: {e}")))?;
     }
 
-    let build_signed_tx = |max_fee: u128| {
-        let fee = Some(lee::FeeDeclaration::new(
-            dispenser_id,
-            effective_gas_limit,
-            0,
-            max_fee,
-        ));
-        let message = lee::public_transaction::Message::new(
-            to_actor,
-            msg_data.clone(),
-            public_actors,
-            nonces.clone(),
-            fee,
-            admission_evidence.clone(),
-        );
-        let signer = Signer::new(
-            &dispenser_sk,
-            from_nonce,
-            INITIAL_KEY_TYPE,
-            INITIAL_KEY_TYPE,
-        );
-        let witness_set = lee::public_transaction::WitnessSet::sign(&message, &[signer]);
-        lee::public_transaction::PublicTransaction::new(message, witness_set)
+    // 2. Identify the active L1 funding key configured under pow.auto_claim.targets.
+    let funding_pk = pow_status
+        .auto_claim
+        .as_ref()
+        .and_then(|ac| pick_funding_target(&ac.targets))
+        .map(|t| t.public_key.clone())
+        .ok_or_else(|| {
+            SdkError::Internal(anyhow::anyhow!(
+                "L1 node has no pow.auto_claim funding public key configured for channel deposits"
+            ))
+        })?;
+
+    // 3. Query spendable L1 UTXO balance & notes.
+    let wallet_body = http_request(l1_url, "GET", &wallet_balance_path(&funding_pk), None)
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("Failed to query L1 balance: {e}")))?;
+    let wallet_bal: L1WalletBalanceResponse = serde_json::from_str(&wallet_body)
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("Invalid L1 wallet balance JSON: {e}")))?;
+
+    let amount_u64 = if amount_str.trim().is_empty() {
+        resolve_max_deposit_amount(&wallet_bal.notes)?
+    } else {
+        let requested_u128 = parse_deposit_amount(amount_str, 0)?;
+        let parsed = u64::try_from(requested_u128).map_err(|_| {
+            SdkError::InvalidArgument(format!(
+                "Deposit amount {} exceeds L1 u64 maximum",
+                requested_u128
+            ))
+        })?;
+        if parsed > wallet_bal.balance {
+            return Err(SdkError::InsufficientBalance {
+                available: u128::from(wallet_bal.balance),
+                required: requested_u128,
+            });
+        }
+        if parsed == wallet_bal.balance {
+            return Err(SdkError::InvalidArgument(
+                "Deposit amount cannot consume 100% of L1 UTXO balance; at least one L1 UTXO note must remain unspent to pay L1 transaction fees."
+                    .into(),
+            ));
+        }
+        parsed
     };
 
-    // Measure serialized wire bytes with fixed-width fee fields, then set exact dual-market max_fee.
-    let probe_tx = LeeTransaction::Public(build_signed_tx(0));
-    let data_bytes = probe_tx
-        .charged_bytes()
-        .map_err(|e| SdkError::Internal(e.into()))?;
-    let max_fee = u128::from(effective_gas_limit)
-        .saturating_mul(exec_rate)
-        .saturating_add(u128::from(data_bytes).saturating_mul(stor_rate));
-    let pub_tx = build_signed_tx(max_fee);
-    let tx_hash = client
-        .send_transaction(LeeTransaction::Public(pub_tx))
-        .await
-        .map_err(|e| SdkError::Internal(anyhow::anyhow!(e.to_string())))?;
-    Ok((tx_hash, transfer_amount, dispenser_id, from_nonce))
-}
-
-fn load_lee_wallet_public_keys() -> Vec<(AccountId, PublicAccountSecret)> {
-    let mut keys = Vec::new();
-    let mut paths = Vec::new();
-    if let Ok(dir) = std::env::var("LEE_WALLET_HOME_DIR") {
-        paths.push(std::path::PathBuf::from(dir).join("storage.json"));
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        paths.push(
-            std::path::PathBuf::from(home)
-                .join(".lee")
-                .join("wallet")
-                .join("storage.json"),
-        );
-    }
-
-    for path in paths {
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            continue;
-        };
-        let Some(accounts) = val
-            .get("key_chain")
-            .and_then(|kc| kc.get("accounts"))
-            .and_then(|a| a.as_array())
-        else {
-            continue;
-        };
-        for item in accounts {
-            let secret_str = item
-                .get("Public")
-                .and_then(|pub_obj| pub_obj.get("data"))
-                .and_then(|d| d.get("secret"))
-                .and_then(|s| s.as_str())
-                .or_else(|| {
-                    item.get("ImportedPublic")
-                        .and_then(|imp| imp.get("secret"))
-                        .and_then(|s| s.as_str())
-                });
-            if let Some(sk_str) = secret_str
-                && let Ok(sk) = PublicAccountSecret::from_str(sk_str)
-            {
-                keys.push((public_account_id(&sk), sk));
-            }
+    // 4. Select exact L1 NoteId(s), splitting a note if no exact combination matches.
+    let input_notes = match select_utxo_notes(&wallet_bal.notes, amount_u64) {
+        NoteSelection::Exact(notes) => notes,
+        NoteSelection::Insufficient { available } => {
+            return Err(SdkError::InsufficientBalance {
+                available: u128::from(available),
+                required: u128::from(amount_u64),
+            });
         }
-    }
-    keys
+        NoteSelection::NeedsSplit => {
+            let split_body = serde_json::json!({
+                "tip": null,
+                "change_public_key": funding_pk,
+                "funding_public_keys": [funding_pk],
+                "recipient_public_key": funding_pk,
+                "amount": amount_u64
+            });
+            http_request(
+                l1_url,
+                "POST",
+                PATH_WALLET_TRANSFER_FUNDS,
+                Some(&split_body.to_string()),
+            )
+            .map_err(|e| {
+                SdkError::Internal(anyhow::anyhow!(
+                    "Failed to split L1 UTXO note for deposit: {e}"
+                ))
+            })?;
+
+            let mut matched_notes = None;
+            for _ in 0..UTXO_SPLIT_POLL_ATTEMPTS {
+                std::thread::sleep(UTXO_SPLIT_POLL_INTERVAL);
+                if let Ok(polled_body) =
+                    http_request(l1_url, "GET", &wallet_balance_path(&funding_pk), None)
+                    && let Ok(polled) =
+                        serde_json::from_str::<L1WalletBalanceResponse>(&polled_body)
+                    && let NoteSelection::Exact(notes) =
+                        select_utxo_notes(&polled.notes, amount_u64)
+                {
+                    matched_notes = Some(notes);
+                    break;
+                }
+            }
+            matched_notes.ok_or_else(|| {
+                SdkError::Internal(anyhow::anyhow!(
+                    "Submitted L1 UTXO split transaction for {} units; please retry Bridge Tokens after L1 block inclusion",
+                    amount_u64
+                ))
+            })?
+        }
+    };
+
+    // 5. Submit canonical ChannelDepositRequestBody to POST /channel/deposit.
+    let deposit_payload = serde_json::json!({
+        "tip": null,
+        "deposit": {
+            "channel_id": channel_id,
+            "inputs": input_notes,
+            "metadata": metadata_bytes,
+        },
+        "change_public_key": funding_pk,
+        "funding_public_keys": [funding_pk],
+        "max_tx_fee": u64::MAX
+    });
+
+    let dep_resp_body = http_request(
+        l1_url,
+        "POST",
+        PATH_CHANNEL_DEPOSIT,
+        Some(&deposit_payload.to_string()),
+    )
+    .map_err(|e| SdkError::Internal(anyhow::anyhow!("L1 POST /channel/deposit failed: {e}")))?;
+
+    let dep_resp: L1ChannelDepositResponse = serde_json::from_str(&dep_resp_body).map_err(|e| {
+        SdkError::Internal(anyhow::anyhow!(
+            "Invalid POST /channel/deposit JSON response: {e}"
+        ))
+    })?;
+
+    Ok(ChannelDepositResult {
+        tx_hash: dep_resp.hash,
+        amount_deposited: amount_u64.to_string(),
+        recipient_account_id: recipient_account_id.to_string(),
+        channel_id: channel_id.to_string(),
+    })
 }
 
 fn format_units_with_commas(amount: u128) -> String {
@@ -848,22 +690,63 @@ fn format_units_with_commas(amount: u128) -> String {
         }
         result.push(c);
     }
-    format!("{}.00", result)
+    format!("{result}.00")
 }
 
-/// Minimal, zero-dependency HTTP/1.1 client with strict connect/read timeouts
-/// for communicating with local L1 `logos-blockchain-node` endpoints.
+/// Decodes an HTTP/1.1 `Transfer-Encoding: chunked` body.
+fn decode_chunked_body(raw: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = raw;
+
+    loop {
+        let trimmed = rest.trim_start_matches("\r\n");
+        let (size_line, after_size) = trimmed
+            .split_once("\r\n")
+            .ok_or_else(|| "Malformed HTTP chunked encoding".to_string())?;
+        let hex_len = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(hex_len, 16)
+            .map_err(|e| format!("Invalid HTTP chunk size '{hex_len}': {e}"))?;
+        if chunk_len == 0 {
+            break;
+        }
+        if after_size.len() < chunk_len {
+            return Err("Truncated HTTP chunked response".to_string());
+        }
+        out.push_str(&after_size[..chunk_len]);
+        rest = &after_size[chunk_len..];
+    }
+
+    Ok(out)
+}
+
+/// Minimal HTTP/1.1 client with strict validation, timeouts, and chunked response decoding
+/// for communicating with local `logos-blockchain` L1 nodes.
 fn http_request(
     base_url: &str,
     method: &str,
     path: &str,
     body: Option<&str>,
 ) -> Result<String, String> {
-    let full_url = format!("{}{}", base_url.trim_end_matches('/'), path);
+    let base = base_url.trim_end_matches('/');
+    let full_url = format!("{base}{path}");
     let parsed = Url::parse(&full_url).map_err(|e| format!("Invalid L1 URL: {e}"))?;
+    match parsed.scheme() {
+        "http" => {}
+        "https" => {
+            return Err(
+                "HTTPS is not supported for the local L1 node client; use plain HTTP (e.g. http://127.0.0.1:8080)".to_string(),
+            );
+        }
+        other => return Err(format!("Unsupported L1 node URL scheme: '{other}'")),
+    }
+
     let host = parsed.host_str().ok_or("Missing host in L1 URL")?;
     let port = parsed.port_or_known_default().unwrap_or(8080);
     let addr_str = format!("{host}:{port}");
+    let request_target = match parsed.query() {
+        Some(q) => format!("{}?{q}", parsed.path()),
+        None => parsed.path().to_string(),
+    };
 
     let addr: SocketAddr = addr_str
         .to_socket_addrs()
@@ -871,19 +754,19 @@ fn http_request(
         .next()
         .ok_or_else(|| format!("No socket address resolved for {addr_str}"))?;
 
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(350))
-        .map_err(|e| format!("L1 node connect failed: {e}"))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(1500))
+        .map_err(|e| format!("L1 node connect failed ({addr_str}): {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(5000)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(5000)));
 
     let payload = body.unwrap_or("");
     let request = if payload.is_empty() {
         format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            "{method} {request_target} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
         )
     } else {
         format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+            "{method} {request_target} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
             payload.len()
         )
     };
@@ -908,16 +791,32 @@ fn http_request(
         .and_then(|c| c.parse::<u16>().ok())
         .unwrap_or(500);
 
-    if (200..300).contains(&status_code) {
-        Ok(resp_body.trim().to_string())
+    let is_chunked = headers.lines().any(|line| {
+        line.split_once(':').is_some_and(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+        })
+    });
+    let decoded_body = if is_chunked {
+        decode_chunked_body(resp_body)?
     } else {
-        Err(format!("L1 HTTP {status_code}: {}", resp_body.trim()))
+        resp_body.to_string()
+    };
+
+    if (200..300).contains(&status_code) {
+        Ok(decoded_body.trim().to_string())
+    } else {
+        Err(format!("L1 HTTP {status_code}: {}", decoded_body.trim()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lee_core::signing_key::KeyType;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::Mutex as StdMutex;
 
     #[test]
     fn test_encode_public_channel_deposit_metadata() {
@@ -928,7 +827,6 @@ mod tests {
             key_commitment: [0x42u8; 32],
         };
         let encoded = encode_public_channel_deposit_metadata(initial_key);
-        // DepositRecipient::Identified (1) + PublicAccountEvidence::Key (0) + KeyType::Schnorr (0) + 32-byte commitment = 35 bytes
         assert_eq!(encoded.len(), 35);
         assert_eq!(encoded[0], 1);
         assert_eq!(encoded[1], 0);
@@ -938,30 +836,6 @@ mod tests {
         assert_eq!(
             decoded.recipient,
             DepositRecipient::Identified(PublicAccountEvidence::Key(initial_key))
-        );
-    }
-
-    #[test]
-    fn test_testnet_initial_state_matches_v04_local_genesis() {
-        let initial_accounts = testnet_initial_state::initial_pub_accounts_private_keys();
-        assert!(initial_accounts.len() >= 2);
-        let alice = &initial_accounts[0];
-        let bob = &initial_accounts[1];
-        assert_eq!(
-            initial_key(&alice.secret).to_string(),
-            "00f00d1e62fa5278307fbde46d84a022f571caff20c157b2831884cc3cc2ae4c29"
-        );
-        assert_eq!(
-            initial_key(&bob.secret).to_string(),
-            "000223ea30d102c2f066dca058325ee30af21c23cf4dd9a16c3e4ab190ba0b49cb"
-        );
-        assert_eq!(
-            alice.account_id.to_string(),
-            "7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain"
-        );
-        assert_eq!(
-            bob.account_id.to_string(),
-            "6AtC7ekAeMXh9QgiBoUnsb69SVEnCy9DMhCy4nmJDbkh"
         );
     }
 
@@ -977,5 +851,241 @@ mod tests {
             25_000_000
         );
         assert!(parse_deposit_amount("0", 0).is_err());
+        assert!(parse_deposit_amount("", 0).is_err());
+        assert!(parse_deposit_amount("abc", 0).is_err());
+    }
+
+    #[test]
+    fn test_select_utxo_notes_variants() {
+        let mut notes = BTreeMap::new();
+        notes.insert("n1".to_string(), 600);
+        notes.insert("n2".to_string(), 400);
+        notes.insert("n3".to_string(), 250);
+
+        assert_eq!(
+            select_utxo_notes(&notes, 400),
+            NoteSelection::Exact(vec!["n2".to_string()])
+        );
+        assert_eq!(
+            select_utxo_notes(&notes, 850),
+            NoteSelection::Exact(vec!["n1".to_string(), "n3".to_string()])
+        );
+        assert_eq!(select_utxo_notes(&notes, 500), NoteSelection::NeedsSplit);
+        assert_eq!(
+            select_utxo_notes(&notes, 1250),
+            NoteSelection::Insufficient { available: 1250 }
+        );
+        assert_eq!(
+            select_utxo_notes(&notes, 1500),
+            NoteSelection::Insufficient { available: 1250 }
+        );
+
+        let mut single_note = BTreeMap::new();
+        single_note.insert("only".to_string(), 1000);
+        assert_eq!(
+            select_utxo_notes(&single_note, 600),
+            NoteSelection::NeedsSplit
+        );
+    }
+
+    #[test]
+    fn test_resolve_max_deposit_amount() {
+        let mut twenty_notes = BTreeMap::new();
+        for i in 0..20 {
+            twenty_notes.insert(format!("n{i:02}"), 1_638_124);
+        }
+        let max_20 = resolve_max_deposit_amount(&twenty_notes).unwrap();
+        assert_eq!(max_20, 19 * 1_638_124);
+        match select_utxo_notes(&twenty_notes, max_20) {
+            NoteSelection::Exact(selected) => assert_eq!(selected.len(), 19),
+            other => panic!("expected Exact(19 notes), got {other:?}"),
+        }
+
+        let mut two_unequal = BTreeMap::new();
+        two_unequal.insert("big".to_string(), 1000);
+        two_unequal.insert("small".to_string(), 500);
+        assert_eq!(resolve_max_deposit_amount(&two_unequal).unwrap(), 1000);
+
+        let mut one_large = BTreeMap::new();
+        one_large.insert("single".to_string(), 1_638_124);
+        let max_single = resolve_max_deposit_amount(&one_large).unwrap();
+        assert_eq!(max_single, 1_638_124 - MIN_L1_FEE_RESERVE_UNITS);
+        assert_eq!(
+            select_utxo_notes(&one_large, max_single),
+            NoteSelection::NeedsSplit
+        );
+
+        let mut one_small = BTreeMap::new();
+        one_small.insert("tiny".to_string(), MIN_L1_FEE_RESERVE_UNITS);
+        assert!(resolve_max_deposit_amount(&one_small).is_err());
+    }
+
+    #[test]
+    fn test_decode_chunked_body() {
+        let chunked = "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+        assert_eq!(decode_chunked_body(chunked).unwrap(), "hello world");
+    }
+
+    #[tokio::test]
+    async fn test_offline_l1_node_fails_explicitly() {
+        let mgr = PowBridgeManager::with_url("http://127.0.0.1:9".to_string());
+        let st = mgr.status().await;
+        assert!(!st.node_online);
+        assert!(!st.is_mining);
+        assert_eq!(st.unbridged_balance, "0");
+        assert!(mgr.start_mining().await.is_err());
+        assert!(mgr.stop_mining().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_l1_pow_and_channel_deposit_over_mock_http() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        let recorded = Arc::new(StdMutex::new(Vec::<(String, String, String)>::new()));
+        let recorded_srv = Arc::clone(&recorded);
+
+        std::thread::spawn(move || {
+            let pk = "aa".repeat(32);
+            let note_1 = "11".repeat(32);
+            let note_2 = "22".repeat(32);
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream);
+                let mut req_line = String::new();
+                if reader.read_line(&mut req_line).is_err() {
+                    continue;
+                }
+                let mut parts = req_line.split_whitespace();
+                let method = parts.next().unwrap_or("").to_string();
+                let path = parts.next().unwrap_or("").to_string();
+
+                let mut content_len = 0usize;
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).is_err() || h == "\r\n" || h.is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':')
+                        && k.trim().eq_ignore_ascii_case("content-length")
+                    {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body_buf = vec![0u8; content_len];
+                if content_len > 0 {
+                    let _ = reader.read_exact(&mut body_buf);
+                }
+                let body_str = String::from_utf8_lossy(&body_buf).to_string();
+                recorded_srv
+                    .lock()
+                    .unwrap()
+                    .push((method.clone(), path.clone(), body_str));
+
+                let (status, resp_json) = match (method.as_str(), path.as_str()) {
+                    ("PUT", "/pow/mining/start")
+                    | ("PUT", "/pow/auto-claim/start")
+                    | ("PUT", "/pow/mining/stop") => ("200 OK", String::new()),
+                    ("GET", "/pow/status") => (
+                        "200 OK",
+                        serde_json::json!({
+                            "is_mining": true,
+                            "are_rewards_enabled": true,
+                            "auto_claim": {
+                                "is_armed": true,
+                                "tick": { "unit": "seconds", "value": 10 },
+                                "targets": [{ "public_key": pk, "threshold": 1000, "balance": 1500 }]
+                            }
+                        })
+                        .to_string(),
+                    ),
+                    ("GET", "/pow/rewards/claimable") => (
+                        "200 OK",
+                        serde_json::json!({ "claimable_tickets": 2, "slots_until_expiry": [10, 12] })
+                            .to_string(),
+                    ),
+                    ("POST", "/pow/claim") => ("200 OK", "{}".to_string()),
+                    ("GET", p) if p == wallet_balance_path(&pk) => (
+                        "200 OK",
+                        serde_json::json!({
+                            "tip": "00".repeat(32),
+                            "balance": 1500,
+                            "notes": { &note_1: 1000, &note_2: 500 },
+                            "address": pk
+                        })
+                        .to_string(),
+                    ),
+                    ("POST", "/channel/deposit") => (
+                        "200 OK",
+                        serde_json::json!({ "hash": "ab".repeat(32) }).to_string(),
+                    ),
+                    _ => ("404 Not Found", "{\"error\":\"not found\"}".to_string()),
+                };
+
+                let mut stream = reader.into_inner();
+                let raw_resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_json}",
+                    resp_json.len()
+                );
+                let _ = stream.write_all(raw_resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let base_url = format!("http://{addr}");
+        let mgr = PowBridgeManager::with_url(base_url.clone());
+
+        let started = mgr.start_mining().await.expect("start_mining");
+        assert!(started.node_online);
+        assert!(started.is_mining);
+        assert!(started.auto_claim_armed);
+        assert_eq!(started.claimable_tickets, 2);
+        assert_eq!(started.unbridged_balance, "1500");
+
+        let meta = encode_public_channel_deposit_metadata(SigningKeyState {
+            key_type: KeyType::Schnorr,
+            key_commitment: [0x55u8; 32],
+        });
+        let channel_id = "cc".repeat(32);
+        let recipient = AccountId::new([0x77u8; 32]);
+        let res = submit_l1_channel_deposit(&base_url, &channel_id, meta, "1000", recipient)
+            .expect("submit_l1_channel_deposit");
+
+        assert_eq!(res.tx_hash, "ab".repeat(32));
+        assert_eq!(res.amount_deposited, "1000");
+        assert_eq!(res.channel_id, channel_id);
+
+        {
+            let log = recorded.lock().unwrap();
+            let deposit_req = log
+                .iter()
+                .find(|(m, p, _)| m == "POST" && p == "/channel/deposit")
+                .expect("POST /channel/deposit recorded");
+            let parsed: serde_json::Value = serde_json::from_str(&deposit_req.2).unwrap();
+            assert_eq!(parsed["deposit"]["channel_id"], channel_id);
+            assert_eq!(
+                parsed["deposit"]["inputs"],
+                serde_json::json!(["11".repeat(32)])
+            );
+            assert_eq!(parsed["deposit"]["metadata"].as_array().unwrap().len(), 35);
+        }
+
+        let meta2 = encode_public_channel_deposit_metadata(SigningKeyState {
+            key_type: KeyType::Schnorr,
+            key_commitment: [0x66u8; 32],
+        });
+        let res_auto = submit_l1_channel_deposit(&base_url, &channel_id, meta2, "", recipient)
+            .expect("auto max deposit reserves fee note");
+        assert_eq!(res_auto.amount_deposited, "1000");
+
+        let log2 = recorded.lock().unwrap();
+        let last_deposit = log2
+            .iter()
+            .rev()
+            .find(|(m, p, _)| m == "POST" && p == "/channel/deposit")
+            .expect("second POST /channel/deposit recorded");
+        let parsed2: serde_json::Value = serde_json::from_str(&last_deposit.2).unwrap();
+        assert_eq!(
+            parsed2["deposit"]["inputs"],
+            serde_json::json!(["11".repeat(32)])
+        );
     }
 }

@@ -2,6 +2,24 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
+## [v0.4.0] - 2026-12-04
+
+### LEZ v0.4.1 Protocol Alignment, Bridge Fee Reserve & Foreign Recipients
+- **Upstream LEZ `v0.4.1` Upgrade (`Cargo.toml`, `crates/sdk-engine/src/client.rs`):**
+  - Updated all 8 `logos-execution-zone` Git dependencies from `a255b42c0fc80d1cb219454a3a1f5ec3b5d92115` to release tag `0.4.1` (`rev 347821138182b9daf09b5a8472ef003d959f51b2`, pulling `logos-blockchain` `v0.4.0`).
+  - Implemented `WalletSequencerClient::get_zone_id()` on `TestnetSequencerClient` delegating to `RpcClient::get_zone_id`, aligning `zone_id` transaction domain separation with the live Testnet v0.4 sequencer.
+- **L1 ➝ LEZ Channel Bridge UTXO Fee-Reserve Protection (`crates/sdk-engine/src/pow.rs`):**
+  - Added `MIN_L1_FEE_RESERVE_UNITS = 100_000` and `resolve_max_deposit_amount` so `channel_deposit` automatically reserves at least one unspent L1 UTXO note for the L1 `MantleTx` fee.
+  - Added automatic self-transfer UTXO splitting via `/wallet/transactions/transfer-funds` when only a single unspent L1 note exists before submitting `/channel/deposit`.
+- **External `PublicForeign` & `PrivateForeign` Recipient Compatibility (`crates/sdk-engine/src/api/`, `crates/sdk-ffi/src/`):**
+  - Exported `public_key` (66-char hex `SigningKeyState` from `lee::signature::initial_key`) for public accounts and `private_receive_keys` (`<npk_hex>:<vpk_hex>`) for private accounts in `AccountView` / `AccountViewDto`.
+  - Added native parsing in `parse_foreign_recipient` supporting initial public keys (`PublicForeign`, optional `PublicKey/` prefix) for first-time transfers to new external public wallets, and private receive keys (`<npk_hex>:<vpk_hex>`, `<npk_hex>\n<vpk_hex>`, `<npk_hex> <vpk_hex>`, optional `PrivateKeys/` prefix) mapped to `AccountIdentity::PrivateForeign`.
+  - Exposed `"recipient_kind"` (`"public"`, `"private"`, `"public_foreign"`, `"private_foreign"`) in `ResolvedAccountInfo` and `e_wallet_resolve_account`.
+- **Receipt-Backed Transaction Status (`crates/sdk-engine/src/api/mod.rs`, `crates/sdk-engine/src/api/owner.rs`):**
+  - Extended `TransactionStatusView` with `fee_paid`, `gas_exec`, and `gas_stor`, and updated `get_transaction_status` to query `client.get_transaction_receipt` so reverted transactions report `"failed"` while preserving nonce-based `"dropped"` detection.
+- **Testnet v0.4 Testimonial Program Deployment (`programs/bin/testimonial.elf`, `deployments.json`, `crates/evidence-tool/src/main.rs`, `docs/testnet-deployment-evidence.md`):**
+  - Rebuilt `testimonial.elf` against LEZ `v0.4.1` and deployed to Testnet v0.4 at `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak`.
+
 ## [v0.3.0] - 2026-11-27
 
 ### LEZ v0.4.0 & Testnet 0.4 Compatibility

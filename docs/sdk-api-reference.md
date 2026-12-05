@@ -1,6 +1,6 @@
 ## Evice Wallet SDK — API Reference Manual
 
-> **Version:** v0.3.0  
+> **Version:** v0.4.0  
 > **Target Audience:** dApp Developers, Core Module (`wallet-provider`) Integrators, and Native Client Engineers.
 
 ## 1. Architectural Overview & API Surfaces
@@ -77,7 +77,7 @@ Retrieves engine metadata, API compatibility version, and runtime status.
 ```json
 {
   "ok": true,
-  "sdk_version": "0.3.0",
+  "sdk_version": "0.4.0",
   "api_version": 1,
   "network": "testnet-0.4",
   "wallet_initialized": true,
@@ -124,7 +124,9 @@ Returns accounts authorized for the given session.
       "label": "Primary Treasury",
       "balance": "10000000000",
       "formatted_balance": "10,000,000,000",
-      "unit": "LGO"
+      "unit": "LGO",
+      "public_key": "00...",
+      "private_receive_keys": null
     },
     {
       "account_id": "87MNwzvh2ephQU9aR5snboGUXKgS1FnPYh1W4KZKzxyz",
@@ -134,7 +136,9 @@ Returns accounts authorized for the given session.
       "label": "Shielded Vault",
       "balance": "5000000000",
       "formatted_balance": "5,000,000,000",
-      "unit": "LGO"
+      "unit": "LGO",
+      "public_key": null,
+      "private_receive_keys": "<npk_hex>:<vpk_hex>"
     }
   ]
 }
@@ -168,7 +172,7 @@ Proposes a native token transfer. Computes an immutable intent hash and dispatch
   );
   ```
 - **Privilege Required:** `GrantKind::Propose` on `from_account`.
-- **Destination Support:** Accepts standard Base58 `AccountId` or human-readable `.lez` names (e.g. `"alice.lez"`).
+- **Destination Support:** Accepts Base58 `AccountId` (with optional `Public/` or `Private/` prefix for local accounts), human-readable `.lez` names (e.g. `"alice.lez"`), 66-char hex initial public keys (`PublicForeign`, optional `PublicKey/` prefix) for first-time transfers to new external public accounts, and private receive keys (`<npk_hex>:<vpk_hex>` or LEZ `.keys` `<npk_hex>\n<vpk_hex>`, optional `PrivateKeys/` prefix) for external private recipients (`PrivateForeign`).
 - **Response Format:**
 ```json
 {
@@ -298,10 +302,12 @@ Client-side primitives for accountable pseudonymity:
 Resolves an arbitrary account identifier string into structured metadata:
 - **FFI Signature:** `e_wallet_resolve_account(engine: *mut FfiSdkEngine, input: *const c_char) -> *mut c_char`
 - **Supported Formats:**
-  1. **LNS Domain Names:** `*.lez` (e.g. `"alice.lez"`) via live on-chain name resolution.
-  2. **Prefixed Public Addresses:** `"Public/<base58_address>"` or `"public/<base58_address>"`.
-  3. **Prefixed Private Addresses:** `"Private/<base58_address>"` or `"private/<base58_address>"`.
-  4. **Raw Base58 Addresses:** Identifies local keystore privacy type or defaults to transparent public.
+  1. **Initial Public Keys (`PublicForeign`):** 66-char hex `SigningKeyState` (optionally `0x`- or `PublicKey/`-prefixed), deriving the canonical `AccountId`.
+  2. **Private Receive Keys (`PrivateForeign`):** `<npk_hex>:<vpk_hex>`, `<npk_hex>\n<vpk_hex>`, or `<npk_hex> <vpk_hex>` (optionally `PrivateKeys/`-prefixed), deriving the canonical `AccountId`.
+  3. **LNS Domain Names:** `*.lez` (e.g. `"alice.lez"`) via live on-chain name resolution.
+  4. **Prefixed Public Addresses:** `"Public/<base58_address>"` or `"public/<base58_address>"`.
+  5. **Prefixed Private Addresses:** `"Private/<base58_address>"` or `"private/<base58_address>"` (must exist in local keystore).
+  6. **Raw Base58 Addresses:** Identifies local keystore privacy type or defaults to transparent public.
 - **Response Format:**
 ```json
 {
@@ -310,7 +316,8 @@ Resolves an arbitrary account identifier string into structured metadata:
   "privacy": "public",
   "canonical_address": "Public/44KVvzvh2ephQU9aR5snboGUXKgS1FnPYh1W4KZKwmhm",
   "label": "alice.lez",
-  "is_local": false
+  "is_local": false,
+  "recipient_kind": "public"
 }
 ```
 
@@ -331,11 +338,11 @@ Privileged interface restricted to the wallet owner / host environment:
 | `e_wallet_grant_account(engine, session_id, account_id, grant_kind)` | Issues an explicit privilege grant to an active dApp session. | `grant_kind`: `"read"` or `"propose"`. |
 | `e_wallet_revoke_session(engine, session_id)` | Immediately revokes an authorized session and all its grants. | `session_id`: Target session identifier. |
 | `e_wallet_set_account_label(engine, account_id, label)` | Renames or sets a human-readable alias on an account, persisting it atomically to override old aliases. | `account_id`: Target account; `label`: New alias string. |
-| `e_wallet_pow_start_mining(engine)` | Starts the EmPoWer Proof-of-Work mining daemon and L1 auto-claim (`PUT /pow/mining/start`, `PUT /pow/auto-claim/start`) alongside the local SHA-256 PoW worker. | None. |
-| `e_wallet_pow_stop_mining(engine)` | Stops the EmPoWer Proof-of-Work mining daemon (`PUT /pow/mining/stop`) and halts the local SHA-256 PoW worker. | None. |
-| `e_wallet_pow_status(engine)` | Queries live EmPoWer mining telemetry (`GET /pow/status`, `GET /pow/rewards/claimable`) and persistent unbridged L1 reward balance (`unbridged_l1_balance`). | None. |
-| `e_wallet_channel_deposit(engine, recipient_account, amount_str)` | Bridges unbridged L1 PoW rewards to a **Transparent/Public** LEZ account via L1 `/pow/claim` + `/channel/deposit` (`bridge_core::DepositMetadata`) and on-chain LEZ settlement. Enforces the Asymmetric Deposit Trap guardrail (rejects `Private` destinations). | `recipient_account`: Destination Public AccountId; `amount_str`: Raw atomic units string. |
-| `e_wallet_get_transaction_status(engine, tx_hash)` | Queries on-chain inclusion status of a transaction (`pending`, `confirmed` with `block_id`, or `dropped`) via native sequencer RPC `getTransaction` and nonce tracking. | `tx_hash`: 32-byte hex string (with or without `0x` prefix). |
+| `e_wallet_pow_start_mining(engine)` | Starts EmPoWer Proof-of-Work mining and L1 auto-claim on the connected L1 Bedrock node (`PUT /pow/mining/start`, `PUT /pow/auto-claim/start`). | None. |
+| `e_wallet_pow_stop_mining(engine)` | Stops EmPoWer Proof-of-Work mining on the connected L1 Bedrock node (`PUT /pow/mining/stop`). | None. |
+| `e_wallet_pow_status(engine)` | Queries live EmPoWer mining telemetry (`GET /pow/status`, `GET /pow/rewards/claimable`, `GET /wallet/{pk}/balance`) from the L1 Bedrock node. | None. |
+| `e_wallet_channel_deposit(engine, recipient_account, amount_str)` | Bridges spendable L1 rewards to a **Transparent/Public** LEZ account via L1 `/pow/claim` + `/channel/deposit` (`bridge_core::DepositMetadata`) while preserving a `MIN_L1_FEE_RESERVE_UNITS` UTXO fee reserve (splitting single UTXOs automatically via `/wallet/transactions/transfer-funds`). Enforces the Asymmetric Deposit Trap guardrail (rejects `Private` destinations). | `recipient_account`: Destination Public AccountId; `amount_str`: Raw atomic units string. |
+| `e_wallet_get_transaction_status(engine, tx_hash)` | Queries on-chain inclusion status of a transaction (`pending`, `confirmed`, `failed` with `block_id`, `fee_paid`, `gas_exec`, `gas_stor`, or `dropped`) via native sequencer RPCs `getTransaction`, `getTransactionReceipt`, and nonce tracking. | `tx_hash`: 32-byte hex string (with or without `0x` prefix). |
 
 ### 4.1 Vault Passphrase Rotation (`change_password`)
 Allows the wallet owner to change the master encryption passphrase protecting local keystore storage:
@@ -355,17 +362,20 @@ Queries the current lifecycle / inclusion status of a transaction directly from 
 - **FFI Signature:** `e_wallet_get_transaction_status(engine: *mut FfiSdkEngine, tx_hash: *const c_char) -> *mut c_char`
 - **Parameters:** `tx_hash`: 32-byte transaction hash (64 hex characters, optional `0x` prefix).
 - **Inclusion Semantics:**
-  - When the sequencer includes the transaction in a block, returns `"status": "confirmed"` and `"block_id": <u64>`.
+  - When the sequencer includes the transaction in a block, the SDK also queries `client.get_transaction_receipt`: it returns `"status": "confirmed"` when the receipt indicates execution success, or `"status": "failed"` when the receipt indicates execution failure/revert, along with `"block_id": <u64>` and optional `"fee_paid"`, `"gas_exec"`, and `"gas_stor"` telemetry when available.
   - When the transaction is in mempool or pending sequencer batching, returns `"status": "pending"` and `"block_id": null`.
   - When the transaction is not in a block and the sender's on-chain nonce (`get_accounts_nonces`) has already advanced past the submitted `tx_nonce` (tracked in `submitted_tx_nonces`), returns `"status": "dropped"` and `"block_id": null`.
-  - Uses native LEZ v0.4.0 typed RPC queries (`client.get_transaction`).
+  - Uses native LEZ v0.4 typed RPC queries (`client.get_transaction` and `client.get_transaction_receipt`).
 - **Response Format (Confirmed):**
 ```json
 {
   "ok": true,
   "tx_hash": "0x5a1b...",
   "status": "confirmed",
-  "block_id": 142
+  "block_id": 142,
+  "fee_paid": "2968",
+  "gas_exec": 2968,
+  "gas_stor": 0
 }
 ```
 - **Response Format (Pending):**

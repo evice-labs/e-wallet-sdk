@@ -12,7 +12,6 @@ lee.workspace = true
 lee_core.workspace = true
 common.workspace = true
 sequencer_service_rpc.workspace = true
-testnet_initial_state.workspace = true
 bridge_core = { workspace = true, features = ["host"] }
 
 # Third-party

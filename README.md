@@ -162,9 +162,9 @@ e-wallet-sdk/
 
 #### 14. LEZ v0.4 Sequencer Client & Error Preservation (`client.rs`, `api/`)
 
-- **LEZ v0.4 Actor-Model Engine:** Targets official LEZ `v0.4.0` (`logos-execution-zone` rev `a255b42c0fc80d1cb219454a3a1f5ec3b5d92115`) directly via `TestnetSequencerClient`.
+- **LEZ v0.4 Actor-Model Engine:** Targets official LEZ `v0.4.1` (`logos-execution-zone` rev `347821138182b9daf09b5a8472ef003d959f51b2`) directly via `TestnetSequencerClient` (including `get_zone_id()` for zone-scoped transaction authentication).
 - **Full RPC Error Preservation:** Preserves `code`, `message`, and `data` in JSON-RPC errors (preventing upstream error masking), allowing granular diagnosis of on-chain sequencer rejections.
-- **Universal Account Identifier Resolution (`resolve_account` / `e_wallet_resolve_account`):** Unified resolution accepting raw Base58, prefixed `Public/...`, `Private/...`, or `*.lez` domain names, returning canonical address, privacy type, label, and local keystore ownership.
+- **Universal Account Identifier Resolution (`resolve_account` / `e_wallet_resolve_account`):** Unified resolution accepting raw Base58, prefixed `Public/...`, `Private/...`, `*.lez` domain names, initial public keys (66-char hex `SigningKeyState`), and private receive keys (`<npk_hex>:<vpk_hex>`), returning canonical address, privacy type, `recipient_kind`, label, and local keystore ownership.
 - **Shielded + Public Balance Aggregation:** Aggregates zero-knowledge circuit shielded pool and public pool balances for private accounts with formatted thousand-separator presentation.
 
 #### 15. Dynamic Fee Quoting & Gas Baseline Calibration (`api/`, `store.rs`)
@@ -175,8 +175,8 @@ e-wallet-sdk/
 
 #### 16. Sequencer Transaction Reconciliation (`api/`, `sdk-ffi`)
 
-- **Direct Inclusion Querying (`get_transaction_status` / `e_wallet_get_transaction_status`):** Queries sequencer block inclusion via `client.get_transaction` and checks sender nonce progression (`get_accounts_nonces`).
-- **Accurate Lifecycle States:** Distinguishes between transactions pending in the mempool (`status: "pending"`, `block_id: null`), dropped transactions (`status: "dropped"` when on-chain nonce advances past submitted nonce), and transactions committed into blocks (`status: "confirmed"`, `block_id: <u64>`).
+- **Direct Inclusion & Receipt Querying (`get_transaction_status` / `e_wallet_get_transaction_status`):** Queries sequencer block inclusion via `client.get_transaction`, execution status and fee telemetry via `client.get_transaction_receipt`, and sender nonce progression via `get_accounts_nonces`.
+- **Accurate Lifecycle States:** Distinguishes between transactions pending in the mempool (`status: "pending"`, `block_id: null`), dropped transactions (`status: "dropped"` when on-chain nonce advances past submitted nonce), committed transactions (`status: "confirmed"`, `block_id: <u64>`, returning actual `fee_paid`, `gas_exec`, `gas_stor`), and reverted on-chain transactions (`status: "failed"`, `block_id: <u64>` according to the execution receipt).
 - **Unified Engine Single Source of Truth:** Powers consistent status determination across all on-chain actions (transfers, L1 $\to$ LEZ channel bridge deposits, contract interactions) with zero mock fallbacks.
 
 ## Quick Start
@@ -184,7 +184,7 @@ e-wallet-sdk/
 ### Prerequisites
 
 - **Rust Toolchain:** Pinned to Rust 1.98.1+ via `rust-toolchain.toml`.
-- **LEZ Monorepo:** Pinned directly via Cargo Git dependencies tracking `https://github.com/logos-blockchain/logos-execution-zone` (`v0.4.0`, rev `a255b42c0fc80d1cb219454a3a1f5ec3b5d92115`), making the SDK completely standalone without requiring local sibling checkouts.
+- **LEZ Monorepo:** Pinned directly via Cargo Git dependencies tracking `https://github.com/logos-blockchain/logos-execution-zone` (`v0.4.1`, rev `347821138182b9daf09b5a8472ef003d959f51b2`), making the SDK completely standalone without requiring local sibling checkouts.
 
 ### Building & Checking
 

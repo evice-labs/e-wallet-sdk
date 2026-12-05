@@ -87,12 +87,33 @@ impl DAppApi for SdkEngine {
 
         let mut views = Vec::new();
         for account_id in granted {
-            let balance = wallet.get_account_balance(account_id).await.ok();
+            let is_private = is_private_account_local(wallet.storage().key_chain(), account_id);
+            let (privacy, balance, public_key, private_receive_keys) = if is_private {
+                let shielded_bal = wallet
+                    .private_account_state(account_id)
+                    .and_then(|acc| acc.data.native_balance().ok())
+                    .unwrap_or(0);
+                (
+                    AccountPrivacy::Private,
+                    Some(shielded_bal),
+                    None,
+                    export_private_receive_keys(wallet, account_id),
+                )
+            } else {
+                (
+                    AccountPrivacy::Public,
+                    wallet.get_account_balance(account_id).await.ok(),
+                    export_public_key_hex(wallet, account_id),
+                    None,
+                )
+            };
             views.push(AccountView {
                 account_id,
-                privacy: AccountPrivacy::Public,
+                privacy,
                 label: None,
                 balance,
+                public_key,
+                private_receive_keys,
             });
         }
         Ok(views)
@@ -134,11 +155,15 @@ impl DAppApi for SdkEngine {
             ));
         }
 
+        let foreign_recipient = parse_foreign_recipient(&to)?;
         let to_trimmed = to.trim();
         let is_to_explicit_private = to_trimmed.to_lowercase().starts_with("private/");
         let is_to_explicit_public = to_trimmed.to_lowercase().starts_with("public/");
 
-        let to_account = self.resolve_destination(&to).await?;
+        let to_account = match &foreign_recipient {
+            Some(parsed) => parsed.account_id(),
+            None => self.resolve_destination(&to).await?,
+        };
 
         let (is_from_private, is_to_private) = {
             let guard = self.wallet.lock().await;
@@ -149,13 +174,22 @@ impl DAppApi for SdkEngine {
                 Some(AccountPrivacy::Public) => false,
                 None => is_private_account_local(kc, from),
             };
-            let to_priv = if is_to_explicit_private {
+            let to_priv = if let Some(parsed) = &foreign_recipient {
+                parsed.is_private()
+            } else if is_to_explicit_private {
                 true
             } else if is_to_explicit_public {
                 false
             } else {
                 is_private_account_local(kc, to_account)
             };
+
+            if to_priv && foreign_recipient.is_none() && !is_private_account_local(kc, to_account) {
+                return Err(SdkError::InvalidArgument(
+                    "External private recipient requires private receive keys (npk:vpk); bare AccountId only works for private accounts owned by this wallet."
+                        .into(),
+                ));
+            }
             (from_priv, to_priv)
         };
 
@@ -246,10 +280,36 @@ impl DAppApi for SdkEngine {
                         wallet::AccountIdentity::Public(from)
                     };
 
-                    let recipient = if is_to_private {
-                        wallet::AccountIdentity::PrivateOwned(to_account)
-                    } else {
-                        wallet::AccountIdentity::PublicNoSign(to_account)
+                    let recipient = match foreign_recipient {
+                        Some(ParsedForeignRecipient::PublicForeign {
+                            account_id,
+                            initial_key,
+                        }) => wallet::AccountIdentity::PublicForeign {
+                            account_id,
+                            initial_key,
+                        },
+                        Some(ParsedForeignRecipient::PrivateForeign {
+                            account_id,
+                            npk,
+                            vpk,
+                        }) => {
+                            if is_private_account_local(w.storage().key_chain(), account_id) {
+                                wallet::AccountIdentity::PrivateOwned(account_id)
+                            } else {
+                                wallet::AccountIdentity::PrivateForeign {
+                                    npk,
+                                    vpk,
+                                    kind: lee_core::PrivateAccountKind::Regular,
+                                }
+                            }
+                        }
+                        None => {
+                            if is_to_private {
+                                wallet::AccountIdentity::PrivateOwned(to_account)
+                            } else {
+                                wallet::AccountIdentity::PublicNoSign(to_account)
+                            }
+                        }
                     };
 
                     let pre_nonce = if !is_from_private {

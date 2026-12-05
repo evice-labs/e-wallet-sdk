@@ -28,6 +28,13 @@ impl TestnetSequencerClient {
         &self.inner
     }
 
+    pub async fn get_channel_id(&self) -> Result<String, ClientError> {
+        let channel_id = RpcClient::get_channel_id(&self.inner)
+            .await
+            .map_err(Self::format_client_error)?;
+        Ok(hex::encode(channel_id.0))
+    }
+
     pub fn format_client_error(err: ClientError) -> ClientError {
         match err {
             ClientError::Call(ref err_obj) => {
@@ -45,6 +52,10 @@ impl TestnetSequencerClient {
 
 impl WalletSequencerClient for TestnetSequencerClient {
     type Error = ClientError;
+
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
+        RpcClient::get_zone_id(&self.inner).await.map(|id| id.0)
+    }
 
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error> {
         RpcClient::send_transaction(&self.inner, tx)

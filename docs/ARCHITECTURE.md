@@ -116,7 +116,7 @@ e-wallet-sdk/
 ┌────────────────────────────────────────────────────────────────────────┐
 │                     UNDERLYING LEZ PLATFORM                            │
 │                                                                        │
-│   `logos-execution-zone` (`v0.4.0`, rev `a255b42c0fc80d1cb219454a...`) │
+│   `logos-execution-zone` (`v0.4.1`, rev `347821138182b9daf09b5a84...`) │
 │   • `lez/wallet` (Key management, Argon2 storage, state persistence)   │
 │   • `lee` (State machine, account model, cryptographic types)          │
 │   • LEZ Sequencer RPC Service                                          │
@@ -477,10 +477,10 @@ To fulfill on-chain adoption verification, verifiable attribution, and automated
 To ensure clean interoperation between SDK engine traits and LEZ v0.4 sequencer deployments without requiring fork modifications to the upstream `logos-execution-zone` codebase, `sdk-engine` implements `TestnetSequencerClient`.
 
 1. **Idiomatic Extension via `WalletSequencerClient`:**
-   - Wraps `sequencer_service_rpc::SequencerClient` and implements `wallet::WalletSequencerClient`, preserving detailed JSON-RPC error codes and data via `format_client_error`.
+   - Wraps `sequencer_service_rpc::SequencerClient` and implements `wallet::WalletSequencerClient` (including `get_zone_id()` for zone-scoped transaction authentication), preserving detailed JSON-RPC error codes and data via `format_client_error`.
    - `WalletCore` is generic over `C: WalletSequencerClient`, allowing `SdkEngine` to inject this client via `WalletCore::new_update_chain_with_client` and `WalletCore::new_init_storage_with_client`.
 2. **Pure Upstream Commit Pinning:**
-   - All external LEZ dependencies in `Cargo.toml` are pinned to LEZ `v0.4.0` (`rev = "a255b42c0fc80d1cb219454a3a1f5ec3b5d92115"`) with zero local directory patches or workspace overrides.
+   - All external LEZ dependencies in `Cargo.toml` are pinned to LEZ `v0.4.1` (`rev = "347821138182b9daf09b5a8472ef003d959f51b2"`) with zero local directory patches or workspace overrides.
 
 ### 4.15 Protocol State Separation & Invariant Guardrails
 
@@ -493,7 +493,7 @@ To ensure safe operation across different LEZ network iterations and protect use
 2. **Shielding & 4-Way Private Proof Execution:**
    - Native transfers across all four routes (`Public ➝ Public`, `Public ➝ Private`, `Private ➝ Private`, and `Private ➝ Public`) execute through `wallet::program_facades::native_token_transfer::NativeTokenTransfer`.
    - Privacy-preserving routes price storage at `fee_core::market::PROOF_BYTES` (`223,047` bytes) plus `PRIVATE_VERIFY_GAS` (`409,764`). When shielding into a fresh 0-balance private account, the transferred amount and fee reserve constraints must hold (with surplus over actual fee refunded to `refund_to` or the payer's public alias).
-   - `propose_native_transfer` honors explicit `Public/` and `Private/` prefixes via `from_privacy: Option<AccountPrivacy>` and validates destination prefixes so `Public ➝ Private` is never misrouted into a transparent transfer.
+   - `propose_native_transfer` honors explicit `Public/` and `Private/` prefixes via `from_privacy: Option<AccountPrivacy>`, validates destination prefixes, and resolves external initial public keys (`AccountIdentity::PublicForeign`) as well as private receive keys (`AccountIdentity::PrivateForeign`).
 3. **Downstream Safety Guardrails:**
    - The SDK Engine and consumer modules implement pre-flight validation guards to prevent users from executing invalid self-shielding or unspendable transparent deposits to private accounts.
 
@@ -501,13 +501,12 @@ To ensure safe operation across different LEZ network iterations and protect use
 
 Because Logos Basecamp executes `ui_qml` plugins inside a strict zero-network sandbox and because Proof-of-Work (EmPoWer) is by cryptographic design a client-side CPU puzzle rather than a centralized remote faucet, `sdk-engine` implements `PowBridgeManager` directly in the Rust seed layer:
 
-1. **Dual-Mode Local PoW & L1 Bedrock Node Synchronization:**
-   - **Embedded Native Rust PoW Engine (Default Standalone Mode):** Executes a multi-threaded SHA-256 Proof-of-Work hashing loop locally inside `sdk-engine` (`logos/empower/pow/v1/`), crediting `10,000,000` raw units (`MINED_BLOCK_REWARD_UNITS`) per solved ticket into `SdkPersistentState::unbridged_l1_balance` (persisted atomically to `sdk_state.json`).
-   - **Optional External L1 Node Sync (`LOGOS_L1_NODE_URL`, default `http://127.0.0.1:8080`):** When a local `logos-blockchain-node` (L1 Bedrock node) is running on the workstation, `PowBridgeManager` automatically dispatches authentic L1 REST calls (`PUT /pow/mining/start`, `PUT /pow/auto-claim/start`, `PUT /pow/mining/stop`, `GET /pow/status`, `GET /pow/rewards/claimable`, `POST /pow/claim`, and `POST /channel/deposit`).
-2. **L1 ➝ LEZ Channel Deposit & On-Chain Settlement (`execute_channel_deposit`):**
-   - Encodes canonical Borsh `DepositMetadata` (`DepositRecipient::Identified(PublicAccountEvidence::Key(initial_key))`, 35 bytes) matching `bridge_core` v0.4.0.
+1. **External L1 Bedrock Node REST Integration (`LOGOS_L1_NODE_URL`, default `http://127.0.0.1:8080`):**
+   - `PowBridgeManager` dispatches authentic L1 REST requests (`PUT /pow/mining/start`, `PUT /pow/auto-claim/start`, `PUT /pow/mining/stop`, `GET /pow/status`, `GET /pow/rewards/claimable`, `GET /wallet/{pk}/balance`, `POST /pow/claim`, `POST /wallet/transactions/transfer-funds`, and `POST /channel/deposit`) without mock/simulated mining fallbacks.
+2. **L1 ➝ LEZ Channel Deposit & UTXO Fee-Reserve Protection (`submit_l1_channel_deposit`):**
+   - Encodes canonical Borsh `DepositMetadata` (`DepositRecipient::Identified(PublicAccountEvidence::Key(initial_key))`, 35 bytes) matching `bridge_core` `v0.4.1`.
    - Enforces the **Asymmetric Deposit Trap Guardrail**: rejects any attempt to bridge transparent L1 tokens directly into a `Private` account.
-   - Builds and signs a `LeeTransaction::Public` settlement transaction (`PublicAccountSecret`, `Authority`, `WitnessSet::sign`) with exact dual-market (`exec` + `stor` `charged_bytes()`) `max_fee`, dispatches it to the active LEZ sequencer (`https://testnet.lez.logos.co` or `http://127.0.0.1:3040`), waits for block confirmation via `wallet.poller().poll_tx`, and deducts the bridged balance from `unbridged_l1_balance`.
+   - Reserves `MIN_L1_FEE_RESERVE_UNITS = 100_000` (`resolve_max_deposit_amount`) and keeps at least one unspent L1 UTXO note in `select_utxo_notes` for L1 `MantleTx` fees, automatically splitting a single large L1 note via `/wallet/transactions/transfer-funds` before submitting `/channel/deposit`.
 
 ### 4.17 Zero-Knowledge Prover Worker Daemon (`prover_daemon`, `e-prover-daemon`)
 
@@ -528,7 +527,7 @@ To guarantee smooth, non-blocking desktop UX on resource-constrained hardware (e
 
 To ensure desktop user interfaces and automated reconcilers receive accurate, non-blocking transaction inclusion status, `OwnerApi::get_transaction_status` implements a typed LEZ v0.4.0 query and nonce-drop reconciliation pipeline:
 
-1. **Direct Sequencer Inclusion Check:** Queries `client.get_transaction(hash)` on `TestnetSequencerClient`. When the sequencer has included the transaction in a block, it returns the canonical `block_id`, allowing the SDK to report `status: "confirmed"` with `block_id: Some(block_id)`.
+1. **Direct Sequencer Inclusion & Receipt Check:** Queries `client.get_transaction(hash)` and `client.get_transaction_receipt(hash)` on `TestnetSequencerClient`. When the sequencer has included the transaction in a block, it returns the canonical `block_id`, inspects the receipt so reverted executions report `status: "failed"` instead of `"confirmed"`, and attaches optional receipt telemetry (`fee_paid`, `gas_exec`, `gas_stor`).
 2. **Pending & Nonce-Drop Detection:** If `get_transaction` returns `None`, the SDK compares the tracked `submitted_tx_nonces` entry against `get_accounts_nonces`. If the sender's on-chain nonce has advanced past the submitted nonce, it reports `status: "dropped"`; otherwise `status: "pending"` with `block_id: None`.
 3. **Error Propagation:** If the typed RPC query fails, the underlying `SdkError` is returned for caller diagnostics.
 4. **Desktop UI Integration:** This provides a unified, single source of truth for all transaction types requiring sequencer confirmation (L1 $\to$ LEZ Channel Bridges, Native Transfers, and Contract Calls), ensuring consistent lifecycle tracking.
@@ -544,7 +543,7 @@ To ensure desktop user interfaces and automated reconcilers receive accurate, no
 | **Unapproved Private Balance Snooping**                | Private/shielded accounts require explicit `GrantKind::Read` authorization per account.                                                                                           | `session.rs`                                                               |
 | **State Corruption on Power Failure**                  | Two-phase atomic write-then-rename with directory fsync and `.bak` snapshot fallback.                                                                                             | `store.rs`                                                                 |
 | **Compromised Development Auto-Approval**              | `PolicyApprovalHandler` is strictly feature-gated; CI workflow runs dedicated symbols check to ensure absence from release builds.                                                | `approval.rs`, `ci-linux.yml`                                              |
-| **Upstream Platform Breaking Changes**                 | Direct Git workspace dependencies tracking `logos-execution-zone` `v0.4.0` release tag with Argon2 storage encryption adapter.                                                            | `Cargo.toml`, `store.rs`                                                   |
+| **Upstream Platform Breaking Changes**                 | Direct Git workspace dependencies tracking `logos-execution-zone` `v0.4.1` release tag with Argon2 storage encryption adapter.                                                            | `Cargo.toml`, `store.rs`                                                   |
 | **Terminal Shoulder Surfing / Password Echo**          | Terminal echo disabled via `rpassword::prompt_password`; characters never written to stdout or scrollback buffer.                                                                 | `cli/src/main.rs`                                                          |
 | **Typo-Induced Wallet Lockout**                        | Mandatory two-step password confirmation prompt before initial storage derivation.                                                                                                | `cli/src/main.rs`                                                          |
 | **Accidental Storage Overwrite**                       | Guard checks pre-existing files; requires explicit `--force` flag before re-initializing existing directories.                                                                    | `cli/src/main.rs`                                                          |
