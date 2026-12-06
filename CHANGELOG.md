@@ -2,7 +2,7 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
-## [Unreleased]
+## [v0.4.1] - 2026-12-06
 
 ### Deterministic L1 ➝ LEZ Bridge Deposit Settlement Status
 - **Submission-Time `deposit_op_id` & Receipt PDA Derivation (`crates/sdk-engine/src/pow.rs`, `crates/sdk-engine/Cargo.toml`):**
