@@ -2,6 +2,15 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
+## [Unreleased]
+
+### Deterministic L1 ➝ LEZ Bridge Deposit Settlement Status
+- **Submission-Time `deposit_op_id` & Receipt PDA Derivation (`crates/sdk-engine/src/pow.rs`, `crates/sdk-engine/Cargo.toml`):**
+  - Added `blake2 = "0.10"` (`Blake2b-256`) and implemented `compute_deposit_op_id` (`OPERATION_ID_V1` domain separator matching Logos L1 `DepositOp::op_id()`).
+  - Extended `ChannelDepositResult` returned by `submit_l1_channel_deposit` with deterministic `deposit_op_id` and `receipt_account_id` (`bridge_core::deposit_receipt_account_id(bridge_core::bridge_account_id(), op_id)`) so clients can verify settlement on LEZ even after L1 prunes `/cryptarchia/transaction/:id` past LIB or when the local L1 node is offline.
+- **Bridge Deposit Settlement Query (`crates/sdk-engine/src/pow.rs`, `crates/sdk-engine/src/api/`, `crates/sdk-ffi/src/pow.rs`, `include/e_wallet_sdk.h`):**
+  - Added `BridgeDepositStatusView` (`"l1_submitted"`, `"l1_included"`, `"finalized"`, `"l1_offline"`), `parse_l1_deposit_op_id`, `query_bridge_deposit_status`, `OwnerApi::get_bridge_deposit_status`, and C-ABI binding `e_wallet_get_bridge_deposit_status(engine, tx_hash, deposit_op_id)` verifying LEZ bridge minting against `account.data.actor_state(bridge_core::bridge_account_id())`.
+
 ## [v0.4.0] - 2026-12-04
 
 ### LEZ v0.4.1 Protocol Alignment, Bridge Fee Reserve & Foreign Recipients
