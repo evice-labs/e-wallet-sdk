@@ -21,6 +21,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 bip39.workspace = true
+blake2 = "0.10"
 borsh.workspace = true
 chrono.workspace = true
 dashmap.workspace = true

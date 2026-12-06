@@ -361,6 +361,12 @@ pub trait OwnerApi {
         amount_str: &str,
     ) -> impl std::future::Future<Output = SdkResult<crate::pow::ChannelDepositResult>> + Send;
 
+    fn get_bridge_deposit_status(
+        &self,
+        tx_hash: &str,
+        deposit_op_id: Option<&str>,
+    ) -> impl std::future::Future<Output = SdkResult<crate::pow::BridgeDepositStatusView>> + Send;
+
     fn get_transaction_status(
         &self,
         tx_hash: &str,

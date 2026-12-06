@@ -173,6 +173,7 @@ pub trait OwnerApi {
     fn pow_stop_mining(&self) -> Future<Output = SdkResult<PowStatusView>>;
     fn pow_status(&self) -> Future<Output = SdkResult<PowStatusView>>;
     fn channel_deposit(&self, recipient_account: &str, amount_str: &str) -> Future<Output = SdkResult<ChannelDepositResult>>;
+    fn get_bridge_deposit_status(&self, tx_hash: &str, deposit_op_id: Option<&str>) -> Future<Output = SdkResult<BridgeDepositStatusView>>;
     fn get_transaction_status(&self, tx_hash: &str) -> Future<Output = SdkResult<TransactionStatusView>>;
 }
 ```
@@ -507,6 +508,7 @@ Because Logos Basecamp executes `ui_qml` plugins inside a strict zero-network sa
    - Encodes canonical Borsh `DepositMetadata` (`DepositRecipient::Identified(PublicAccountEvidence::Key(initial_key))`, 35 bytes) matching `bridge_core` `v0.4.1`.
    - Enforces the **Asymmetric Deposit Trap Guardrail**: rejects any attempt to bridge transparent L1 tokens directly into a `Private` account.
    - Reserves `MIN_L1_FEE_RESERVE_UNITS = 100_000` (`resolve_max_deposit_amount`) and keeps at least one unspent L1 UTXO note in `select_utxo_notes` for L1 `MantleTx` fees, automatically splitting a single large L1 note via `/wallet/transactions/transfer-funds` before submitting `/channel/deposit`.
+   - Computes the canonical `deposit_op_id` (`Blake2b-256` with `OPERATION_ID_V1` domain separator) and LEZ `receipt_account_id` (`bridge_core::deposit_receipt_account_id`) on submission, enabling `query_bridge_deposit_status` to deterministically verify LEZ bridge finalization via `get_account(receipt_pda)` alongside L1 `/cryptarchia/transaction/:id` inclusion checks.
 
 ### 4.17 Zero-Knowledge Prover Worker Daemon (`prover_daemon`, `e-prover-daemon`)
 

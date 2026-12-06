@@ -453,6 +453,20 @@ impl OwnerApi for SdkEngine {
         .await
     }
 
+    async fn get_bridge_deposit_status(
+        &self,
+        tx_hash: &str,
+        deposit_op_id: Option<&str>,
+    ) -> SdkResult<crate::pow::BridgeDepositStatusView> {
+        crate::pow::query_bridge_deposit_status(
+            &self.pow_manager,
+            &self.client,
+            tx_hash,
+            deposit_op_id,
+        )
+        .await
+    }
+
     async fn get_transaction_status(&self, tx_hash_str: &str) -> SdkResult<TransactionStatusView> {
         let clean_hex = tx_hash_str.trim().trim_start_matches("0x").to_lowercase();
         let bytes = hex::decode(&clean_hex)

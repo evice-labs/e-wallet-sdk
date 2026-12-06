@@ -280,6 +280,13 @@ char *e_wallet_channel_deposit(struct FfiSdkEngine *engine,
                                const char *recipient_account_id,
                                const char *amount_str);
 
+/**
+ * Query deterministic settlement status of an L1 ➝ LEZ `channelDeposit` transaction.
+ */
+char *e_wallet_get_bridge_deposit_status(struct FfiSdkEngine *engine,
+                                         const char *tx_hash,
+                                         const char *deposit_op_id);
+
 uint64_t e_wallet_get_gas_limit(struct FfiSdkEngine *engine);
 
 /**

@@ -16,6 +16,7 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
+use blake2::digest::Digest as _;
 use bridge_core::{DepositMetadata, DepositRecipient};
 use lee::{AccountId, PublicAccountEvidence};
 use lee_core::signing_key::SigningKeyState;
@@ -40,6 +41,7 @@ pub const PATH_POW_CLAIMABLE_REWARDS: &str = "/pow/rewards/claimable";
 pub const PATH_POW_STATUS: &str = "/pow/status";
 pub const PATH_CHANNEL_DEPOSIT: &str = "/channel/deposit";
 pub const PATH_WALLET_TRANSFER_FUNDS: &str = "/wallet/transactions/transfer-funds";
+pub const PATH_CRYPTARCHIA_TRANSACTION_PREFIX: &str = "/cryptarchia/transaction/";
 
 const UTXO_SPLIT_POLL_ATTEMPTS: usize = 6;
 const UTXO_SPLIT_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -73,6 +75,22 @@ pub struct ChannelDepositResult {
     pub amount_deposited: String,
     pub recipient_account_id: String,
     pub channel_id: String,
+    pub deposit_op_id: String,
+    pub receipt_account_id: String,
+}
+
+/// Deterministic settlement status of an L1 ➝ LEZ `channelDeposit` transaction.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BridgeDepositStatusView {
+    pub tx_hash: String,
+    /// `"l1_submitted"` | `"l1_included"` | `"finalized"` | `"l1_offline"`
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deposit_op_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt_account_id: Option<String>,
+    pub l1_included: bool,
+    pub lez_minted: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -671,12 +689,263 @@ fn submit_l1_channel_deposit(
         ))
     })?;
 
+    let channel_bytes = decode_hex_32(channel_id).map_err(|e| {
+        SdkError::InvalidArgument(format!("Invalid channel_id hex '{channel_id}': {e}"))
+    })?;
+    let input_bytes = input_notes
+        .iter()
+        .map(|s| decode_hex_32(s))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("Invalid L1 input note hex: {e}")))?;
+    let op_id = compute_deposit_op_id(channel_bytes, &input_bytes, &metadata_bytes)
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("Failed to compute deposit_op_id: {e}")))?;
+    let receipt_pda =
+        bridge_core::deposit_receipt_account_id(bridge_core::bridge_account_id(), op_id);
+
     Ok(ChannelDepositResult {
         tx_hash: dep_resp.hash,
         amount_deposited: amount_u64.to_string(),
         recipient_account_id: recipient_account_id.to_string(),
         channel_id: channel_id.to_string(),
+        deposit_op_id: hex::encode(op_id),
+        receipt_account_id: receipt_pda.to_string(),
     })
+}
+
+const CHANNEL_DEPOSIT_OPCODE: u64 = 0x12;
+
+fn decode_hex_32(s: &str) -> Result<[u8; 32], String> {
+    let clean = s.trim().trim_start_matches("0x");
+    let bytes = hex::decode(clean).map_err(|e| format!("Invalid 32-byte hex: {e}"))?;
+    bytes
+        .try_into()
+        .map_err(|_| "Expected 32 bytes in hex field".to_string())
+}
+
+fn decode_fixed_32(val: &serde_json::Value) -> Result<[u8; 32], String> {
+    if let Some(s) = val.as_str() {
+        return decode_hex_32(s);
+    }
+    if let Some(arr) = val.as_array() {
+        if arr.len() != 32 {
+            return Err(format!("Expected 32-byte array, got {}", arr.len()));
+        }
+        let mut out = [0u8; 32];
+        for (i, v) in arr.iter().enumerate() {
+            let b = v
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(|| "Invalid byte in 32-byte array".to_string())?;
+            out[i] = b;
+        }
+        return Ok(out);
+    }
+    Err("Expected hex string or 32-byte array".to_string())
+}
+
+fn decode_bytes(val: &serde_json::Value) -> Result<Vec<u8>, String> {
+    if let Some(arr) = val.as_array() {
+        let mut out = Vec::with_capacity(arr.len());
+        for v in arr {
+            let b = v
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(|| "Invalid byte in metadata array".to_string())?;
+            out.push(b);
+        }
+        return Ok(out);
+    }
+    if let Some(s) = val.as_str() {
+        let clean = s.trim().trim_start_matches("0x");
+        return hex::decode(clean).map_err(|e| format!("Invalid metadata hex: {e}"));
+    }
+    Err("Expected byte array or hex string for metadata".to_string())
+}
+
+/// Computes the canonical Logos L1 `DepositOp::op_id()` (`[u8; 32]`):
+/// `Blake2b256(b"OPERATION_ID_V1" || channel_id[32] || inputs.len() as u8 || inputs || (metadata.len() as u32).to_le_bytes() || metadata)`.
+pub fn compute_deposit_op_id(
+    channel_id: [u8; 32],
+    inputs: &[[u8; 32]],
+    metadata: &[u8],
+) -> Result<[u8; 32], String> {
+    let inputs_len = u8::try_from(inputs.len())
+        .map_err(|_| format!("Too many deposit inputs: {}", inputs.len()))?;
+    let meta_len = u32::try_from(metadata.len())
+        .map_err(|_| format!("Deposit metadata too large: {}", metadata.len()))?;
+
+    let mut hasher = blake2::Blake2b::<blake2::digest::typenum::U32>::new();
+    hasher.update(b"OPERATION_ID_V1");
+    hasher.update(channel_id);
+    hasher.update([inputs_len]);
+    for input in inputs {
+        hasher.update(input);
+    }
+    hasher.update(meta_len.to_le_bytes());
+    hasher.update(metadata);
+    Ok(hasher.finalize().into())
+}
+
+/// Extracts and computes the canonical `deposit_op_id` from an L1 `GET /cryptarchia/transaction/:id`
+/// `ApiSignedTransaction` JSON response (`opcode == 0x12` / `18`).
+pub fn parse_l1_deposit_op_id(body: &str) -> Result<Option<[u8; 32]>, String> {
+    let root: serde_json::Value =
+        serde_json::from_str(body).map_err(|e| format!("Invalid L1 transaction JSON: {e}"))?;
+    let Some(ops) = root.pointer("/mantle_tx/ops").and_then(|v| v.as_array()) else {
+        return Err("Missing mantle_tx.ops in L1 transaction response".to_string());
+    };
+
+    for op in ops {
+        let opcode = op.get("opcode").and_then(|v| v.as_u64());
+        if opcode != Some(CHANNEL_DEPOSIT_OPCODE) {
+            continue;
+        }
+        let payload = op
+            .get("payload")
+            .ok_or_else(|| "Missing payload on L1 ChannelDeposit op".to_string())?;
+        let channel_val = payload
+            .get("channel_id")
+            .ok_or_else(|| "Missing payload.channel_id on L1 ChannelDeposit op".to_string())?;
+        let channel_id = decode_fixed_32(channel_val)?;
+
+        let inputs_arr = payload
+            .get("inputs")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "Missing payload.inputs on L1 ChannelDeposit op".to_string())?;
+        let mut inputs = Vec::with_capacity(inputs_arr.len());
+        for inp in inputs_arr {
+            inputs.push(decode_fixed_32(inp)?);
+        }
+
+        let meta_val = payload
+            .get("metadata")
+            .ok_or_else(|| "Missing payload.metadata on L1 ChannelDeposit op".to_string())?;
+        let metadata = decode_bytes(meta_val)?;
+
+        return compute_deposit_op_id(channel_id, &inputs, &metadata).map(Some);
+    }
+
+    Ok(None)
+}
+
+async fn check_lez_deposit_receipt(
+    client: &TestnetSequencerClient,
+    op_id: [u8; 32],
+) -> Result<(bool, AccountId), SdkError> {
+    let bridge_program_id = bridge_core::bridge_account_id();
+    let receipt_pda = bridge_core::deposit_receipt_account_id(bridge_program_id, op_id);
+    let account =
+        <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account(client, receipt_pda)
+            .await
+            .map_err(|e| SdkError::Internal(anyhow::anyhow!("LEZ receipt query failed: {e:?}")))?;
+
+    let minted = account
+        .map(|acc| !acc.data.actor_state(bridge_program_id).is_empty())
+        .unwrap_or(false);
+    Ok((minted, receipt_pda))
+}
+
+/// Queries deterministic L1 ➝ LEZ bridge deposit settlement status:
+/// 1. If `cached_deposit_op_id` is provided, checks the LEZ bridge deposit receipt PDA first
+///    so already-finalized deposits resolve deterministically even if L1 is offline or pruned.
+/// 2. Otherwise (or when not yet minted), checks L1 `GET /cryptarchia/transaction/:id`, resolves
+///    `deposit_op_id` if missing, and checks the LEZ receipt PDA.
+pub async fn query_bridge_deposit_status(
+    pow_mgr: &PowBridgeManager,
+    client: &TestnetSequencerClient,
+    tx_hash: &str,
+    cached_deposit_op_id: Option<&str>,
+) -> SdkResult<BridgeDepositStatusView> {
+    let hash_bytes = decode_hex_32(tx_hash).map_err(SdkError::InvalidArgument)?;
+    let clean_hash = hex::encode(hash_bytes);
+
+    let cached_op_id: Option<[u8; 32]> = cached_deposit_op_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| decode_hex_32(s).ok());
+
+    let bridge_program_id = bridge_core::bridge_account_id();
+    let op_metadata = |op: Option<[u8; 32]>| -> (Option<String>, Option<String>) {
+        match op {
+            Some(id) => (
+                Some(hex::encode(id)),
+                Some(bridge_core::deposit_receipt_account_id(bridge_program_id, id).to_string()),
+            ),
+            None => (None, None),
+        }
+    };
+
+    if let Some(op_id) = cached_op_id {
+        let (minted, receipt_pda) = check_lez_deposit_receipt(client, op_id).await?;
+        if minted {
+            return Ok(BridgeDepositStatusView {
+                tx_hash: clean_hash,
+                status: "finalized".to_string(),
+                deposit_op_id: Some(hex::encode(op_id)),
+                receipt_account_id: Some(receipt_pda.to_string()),
+                l1_included: true,
+                lez_minted: true,
+            });
+        }
+    }
+
+    let l1_url = pow_mgr.l1_node_url().to_string();
+    let l1_path = format!("{PATH_CRYPTARCHIA_TRANSACTION_PREFIX}{clean_hash}");
+    let l1_resp = tokio::task::spawn_blocking(move || http_request(&l1_url, "GET", &l1_path, None))
+        .await
+        .map_err(|e| SdkError::Internal(anyhow::anyhow!("L1 status task panicked: {e}")))?;
+
+    match l1_resp {
+        Ok(body) => {
+            let resolved_op = cached_op_id.or_else(|| parse_l1_deposit_op_id(&body).ok().flatten());
+            if cached_op_id.is_none()
+                && let Some(op_id) = resolved_op
+            {
+                let (minted, receipt_pda) = check_lez_deposit_receipt(client, op_id).await?;
+                if minted {
+                    return Ok(BridgeDepositStatusView {
+                        tx_hash: clean_hash,
+                        status: "finalized".to_string(),
+                        deposit_op_id: Some(hex::encode(op_id)),
+                        receipt_account_id: Some(receipt_pda.to_string()),
+                        l1_included: true,
+                        lez_minted: true,
+                    });
+                }
+            }
+            let (deposit_op_id, receipt_account_id) = op_metadata(resolved_op);
+            Ok(BridgeDepositStatusView {
+                tx_hash: clean_hash,
+                status: "l1_included".to_string(),
+                deposit_op_id,
+                receipt_account_id,
+                l1_included: true,
+                lez_minted: false,
+            })
+        }
+        Err(err) if err.starts_with("L1 HTTP 404") => {
+            let (deposit_op_id, receipt_account_id) = op_metadata(cached_op_id);
+            Ok(BridgeDepositStatusView {
+                tx_hash: clean_hash,
+                status: "l1_submitted".to_string(),
+                deposit_op_id,
+                receipt_account_id,
+                l1_included: false,
+                lez_minted: false,
+            })
+        }
+        Err(_) => {
+            let (deposit_op_id, receipt_account_id) = op_metadata(cached_op_id);
+            Ok(BridgeDepositStatusView {
+                tx_hash: clean_hash,
+                status: "l1_offline".to_string(),
+                deposit_op_id,
+                receipt_account_id,
+                l1_included: false,
+                lez_minted: false,
+            })
+        }
+    }
 }
 
 fn format_units_with_commas(amount: u128) -> String {
@@ -1046,12 +1315,18 @@ mod tests {
         });
         let channel_id = "cc".repeat(32);
         let recipient = AccountId::new([0x77u8; 32]);
-        let res = submit_l1_channel_deposit(&base_url, &channel_id, meta, "1000", recipient)
-            .expect("submit_l1_channel_deposit");
+        let res =
+            submit_l1_channel_deposit(&base_url, &channel_id, meta.clone(), "1000", recipient)
+                .expect("submit_l1_channel_deposit");
 
+        let expected_op = compute_deposit_op_id([0xcc_u8; 32], &[[0x11_u8; 32]], &meta).unwrap();
+        let expected_receipt =
+            bridge_core::deposit_receipt_account_id(bridge_core::bridge_account_id(), expected_op);
         assert_eq!(res.tx_hash, "ab".repeat(32));
         assert_eq!(res.amount_deposited, "1000");
         assert_eq!(res.channel_id, channel_id);
+        assert_eq!(res.deposit_op_id, hex::encode(expected_op));
+        assert_eq!(res.receipt_account_id, expected_receipt.to_string());
 
         {
             let log = recorded.lock().unwrap();
@@ -1087,5 +1362,116 @@ mod tests {
             parsed2["deposit"]["inputs"],
             serde_json::json!(["11".repeat(32)])
         );
+    }
+
+    #[test]
+    fn test_compute_deposit_op_id_canonical_encoding() {
+        let channel_id = [0xaa_u8; 32];
+        let input_1 = [0x11_u8; 32];
+        let metadata = [0x01_u8, 0x02, 0x03];
+
+        let mut expected_bytes = Vec::new();
+        expected_bytes.extend_from_slice(b"OPERATION_ID_V1");
+        expected_bytes.extend_from_slice(&channel_id);
+        expected_bytes.push(1_u8);
+        expected_bytes.extend_from_slice(&input_1);
+        expected_bytes.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
+        expected_bytes.extend_from_slice(&metadata);
+
+        let expected: [u8; 32] =
+            blake2::Blake2b::<blake2::digest::typenum::U32>::digest(&expected_bytes).into();
+        let actual = compute_deposit_op_id(channel_id, &[input_1], &metadata).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_parse_l1_deposit_op_id_from_api_signed_tx() {
+        let channel_id = [0xcc_u8; 32];
+        let input_1 = [0x22_u8; 32];
+        let metadata = vec![0x00_u8, 0x01, 0x7f, 0x80];
+        let expected = compute_deposit_op_id(channel_id, &[input_1], &metadata).unwrap();
+
+        let body_arr = serde_json::json!({
+            "mantle_tx": {
+                "hash": "ff".repeat(32),
+                "ops": [
+                    { "opcode": 0, "payload": {} },
+                    {
+                        "opcode": 18,
+                        "payload": {
+                            "channel_id": hex::encode(channel_id),
+                            "inputs": [hex::encode(input_1)],
+                            "metadata": metadata,
+                        }
+                    }
+                ]
+            },
+            "ops_proofs": []
+        })
+        .to_string();
+        assert_eq!(parse_l1_deposit_op_id(&body_arr).unwrap(), Some(expected));
+
+        let body_hex_meta = serde_json::json!({
+            "mantle_tx": {
+                "hash": "ff".repeat(32),
+                "ops": [
+                    {
+                        "opcode": 18,
+                        "payload": {
+                            "channel_id": channel_id.to_vec(),
+                            "inputs": [input_1.to_vec()],
+                            "metadata": hex::encode(&metadata),
+                        }
+                    }
+                ]
+            }
+        })
+        .to_string();
+        assert_eq!(
+            parse_l1_deposit_op_id(&body_hex_meta).unwrap(),
+            Some(expected)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_query_bridge_deposit_status_l1_404_and_offline() {
+        let inner = sequencer_service_rpc::SequencerClientBuilder::default()
+            .build("http://127.0.0.1:9")
+            .expect("client build");
+        let client = TestnetSequencerClient::new(inner);
+        let tx_hash = "ab".repeat(32);
+
+        // Offline L1 node -> "l1_offline"
+        let offline_mgr = PowBridgeManager::with_url("http://127.0.0.1:9".to_string());
+        let offline = query_bridge_deposit_status(&offline_mgr, &client, &tx_hash, None)
+            .await
+            .unwrap();
+        assert_eq!(offline.status, "l1_offline");
+        assert!(!offline.l1_included);
+        assert!(!offline.lez_minted);
+
+        // L1 node returns 404 -> "l1_submitted"
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Some(mut stream) = listener.incoming().flatten().next() {
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let body = "{\"error\":\"not found\"}";
+                let resp = format!(
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        let mgr_404 = PowBridgeManager::with_url(format!("http://{addr}"));
+        let submitted = query_bridge_deposit_status(&mgr_404, &client, &tx_hash, None)
+            .await
+            .unwrap();
+        assert_eq!(submitted.status, "l1_submitted");
+        assert!(!submitted.l1_included);
+        assert!(!submitted.lez_minted);
     }
 }
