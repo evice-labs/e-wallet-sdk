@@ -29,7 +29,7 @@ pub use error::SdkError;
 pub use identity::{
     AttestationPayload, IdentityCommitment, IdentitySecret, RegistrationPayload, ScopedNullifier,
 };
-pub use pow::{ChannelDepositResult, PowBridgeManager, PowStatusView};
+pub use pow::{BridgeDepositStatusView, ChannelDepositResult, PowBridgeManager, PowStatusView};
 pub use request::{PendingRequest, RequestId, RequestStatus};
 pub use session::{GrantKind, SessionGrant, SessionId};
 
