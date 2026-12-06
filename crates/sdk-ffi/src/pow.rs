@@ -79,3 +79,37 @@ pub unsafe extern "C" fn e_wallet_channel_deposit(
         }
     })
 }
+
+/// Query deterministic settlement status of an L1 ➝ LEZ `channelDeposit` transaction.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_get_bridge_deposit_status(
+    engine: *mut FfiSdkEngine,
+    tx_hash: *const c_char,
+    deposit_op_id: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let hash_str = match unsafe { parse_c_str(tx_hash) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let cached_op_id = if deposit_op_id.is_null() {
+            None
+        } else {
+            match unsafe { parse_c_str(deposit_op_id) } {
+                Ok(s) if !s.trim().is_empty() => Some(s),
+                _ => None,
+            }
+        };
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.get_bridge_deposit_status(hash_str, cached_op_id))
+        {
+            Ok(res) => ok_json(&res),
+            Err(e) => error_json(&format!("{:?}", e)),
+        }
+    })
+}
