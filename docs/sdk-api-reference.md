@@ -248,7 +248,33 @@ Proposes an explicit smart contract execution specifying target program ID, paye
 }
 ```
 
-### 3.8b Token Program Holdings API
+### 3.8b `propose_pub_tx`
+Proposes an arbitrary multi-actor public transaction (`send_pub_tx_paid_by`) with per-actor `program_id` selection, dual signer grants (e.g. a dApp program + `NATIVE_TOKEN_PROGRAM_ID` in one tx), and `PublicPda` admission seeds (`PdaSeed`).
+- **FFI Signature:** `e_wallet_propose_pub_tx(engine: *mut FfiSdkEngine, session_id: *const c_char, mentions_json: *const c_char, root_index: u32, payer_id: *const c_char, calldata_hex: *const c_char, description: *const c_char) -> *mut c_char`
+- **Parameters:**
+  - `session_id`: Active session identifier.
+  - `mentions_json`: JSON array of per-actor mention objects:
+    - `{"kind": "public", "account_id": "<id>", "program_id": "<prog|native>", "authorizes": true}`
+    - `{"kind": "public_no_sign", "account_id": "<id>", "program_id": "<prog|native>", "authorizes": false}`
+    - `{"kind": "public_pda", "program_id": "<prog>", "pda_program": "<optional>", "seed_hex": "<64-char hex>"}`
+    - `program_id` accepts Base58/hex `AccountId` or `"native"` / `"NATIVE_TOKEN_PROGRAM_ID"`. `pda_program` defaults to `program_id` when omitted. `authorizes` defaults to `true`.
+  - `root_index`: Index into `mentions_json` identifying the root actor receiving `calldata_hex`.
+  - `payer_id`: Optional fee payer `AccountId` (`NULL` or `""` lets the wallet pick).
+  - `calldata_hex`: Hex-encoded instruction calldata bytes (e.g. custom Borsh message).
+  - `description`: Optional human-readable summary for the approval prompt.
+- **Behavior:**
+  - Enforces `GrantKind::Propose` on every `public` signing mention and on `payer_id` (if set).
+  - Constructs per-actor `wallet::AccountMention` entries (`Public`, `PublicNoSign`, `PublicPda { program, seed }`) and dispatches via `send_pub_tx_paid_by` after user approval.
+- **Response Format:**
+```json
+{
+  "ok": true,
+  "request_id": "e4b1fc9a-728b-4c9c-9e45-f290eac667ee",
+  "status": "pending_approval"
+}
+```
+
+### 3.8c Token Program Holdings API
 Queries and registers fungible token program asset holdings across sessions (fetching live balances from sequencer actor state for public holdings or local shielded state for private holdings):
 - **`list_token_holdings(session_id)`:**
   Lists tracked token holdings accessible to the session with live on-chain/shielded balances.
