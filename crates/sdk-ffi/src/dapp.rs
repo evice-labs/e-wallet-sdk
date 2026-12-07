@@ -686,83 +686,6 @@ pub unsafe extern "C" fn e_wallet_propose_pub_tx(
     })
 }
 
-#[cfg(test)]
-mod pub_tx_tests {
-    use super::*;
-
-    #[test]
-    fn parses_fns_dual_signer_and_pda_mentions() {
-        let user_id = lee::AccountId::new([0x11; 32]).to_string();
-        let fns_prog = lee::AccountId::new([0x22; 32]);
-        let treasury_id = lee::AccountId::new([0x33; 32]).to_string();
-        let seed_hex = format!("0x{}", hex::encode([0xAB; 32]));
-
-        let json = serde_json::json!([
-            {
-                "kind": "public",
-                "account_id": user_id,
-                "program_id": fns_prog.to_string(),
-                "authorizes": true
-            },
-            {
-                "kind": "public",
-                "account_id": user_id,
-                "program_id": "native"
-            },
-            {
-                "kind": "public_pda",
-                "program_id": fns_prog.to_string(),
-                "seed_hex": seed_hex
-            },
-            {
-                "kind": "public_no_sign",
-                "account_id": treasury_id,
-                "program_id": "NATIVE_TOKEN_PROGRAM_ID",
-                "authorizes": false
-            }
-        ])
-        .to_string();
-
-        let parsed = parse_pub_tx_mentions_json(&json).expect("valid mentions JSON");
-        assert_eq!(parsed.len(), 4);
-        assert_eq!(parsed[0].program_id, fns_prog);
-        assert!(parsed[0].authorizes);
-        assert_eq!(
-            parsed[1].program_id,
-            lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID
-        );
-        assert!(parsed[1].authorizes);
-        assert_eq!(
-            parsed[2].identity,
-            sdk_engine::PubTxIdentity::PublicPda {
-                pda_program: fns_prog,
-                seed: [0xAB; 32],
-            }
-        );
-        assert!(!parsed[3].authorizes);
-    }
-
-    #[test]
-    fn rejects_invalid_pda_seed_length() {
-        let fns_prog = lee::AccountId::new([0x22; 32]).to_string();
-        let json = serde_json::json!([
-            {
-                "kind": "public_pda",
-                "program_id": fns_prog,
-                "seed_hex": "deadbeef"
-            }
-        ])
-        .to_string();
-
-        let err = parse_pub_tx_mentions_json(&json).unwrap_err();
-        assert!(
-            err.contains("expected 32 bytes"),
-            "unexpected error: {}",
-            err
-        );
-    }
-}
-
 /// List token holdings accessible to the session.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn e_wallet_list_token_holdings(
@@ -1002,4 +925,81 @@ pub unsafe extern "C" fn e_wallet_resolve_account(
             Err(e) => error_json(&format!("{:?}", e)),
         }
     })
+}
+
+#[cfg(test)]
+mod pub_tx_tests {
+    use super::*;
+
+    #[test]
+    fn parses_fns_dual_signer_and_pda_mentions() {
+        let user_id = lee::AccountId::new([0x11; 32]).to_string();
+        let fns_prog = lee::AccountId::new([0x22; 32]);
+        let treasury_id = lee::AccountId::new([0x33; 32]).to_string();
+        let seed_hex = format!("0x{}", hex::encode([0xAB; 32]));
+
+        let json = serde_json::json!([
+            {
+                "kind": "public",
+                "account_id": user_id,
+                "program_id": fns_prog.to_string(),
+                "authorizes": true
+            },
+            {
+                "kind": "public",
+                "account_id": user_id,
+                "program_id": "native"
+            },
+            {
+                "kind": "public_pda",
+                "program_id": fns_prog.to_string(),
+                "seed_hex": seed_hex
+            },
+            {
+                "kind": "public_no_sign",
+                "account_id": treasury_id,
+                "program_id": "NATIVE_TOKEN_PROGRAM_ID",
+                "authorizes": false
+            }
+        ])
+        .to_string();
+
+        let parsed = parse_pub_tx_mentions_json(&json).expect("valid mentions JSON");
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(parsed[0].program_id, fns_prog);
+        assert!(parsed[0].authorizes);
+        assert_eq!(
+            parsed[1].program_id,
+            lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID
+        );
+        assert!(parsed[1].authorizes);
+        assert_eq!(
+            parsed[2].identity,
+            sdk_engine::PubTxIdentity::PublicPda {
+                pda_program: fns_prog,
+                seed: [0xAB; 32],
+            }
+        );
+        assert!(!parsed[3].authorizes);
+    }
+
+    #[test]
+    fn rejects_invalid_pda_seed_length() {
+        let fns_prog = lee::AccountId::new([0x22; 32]).to_string();
+        let json = serde_json::json!([
+            {
+                "kind": "public_pda",
+                "program_id": fns_prog,
+                "seed_hex": "deadbeef"
+            }
+        ])
+        .to_string();
+
+        let err = parse_pub_tx_mentions_json(&json).unwrap_err();
+        assert!(
+            err.contains("expected 32 bytes"),
+            "unexpected error: {}",
+            err
+        );
+    }
 }

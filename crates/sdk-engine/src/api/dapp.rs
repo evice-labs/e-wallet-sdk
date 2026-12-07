@@ -886,16 +886,16 @@ impl DAppApi for SdkEngine {
         let mut signing_accounts: Vec<AccountId> = Vec::new();
         let mut seen_signers: BTreeSet<[u8; 32]> = BTreeSet::new();
         for m in &mentions {
-            if let PubTxIdentity::Public { account_id } = m.identity {
-                if seen_signers.insert(*account_id.value()) {
-                    signing_accounts.push(account_id);
-                }
+            if let PubTxIdentity::Public { account_id } = m.identity
+                && seen_signers.insert(*account_id.value())
+            {
+                signing_accounts.push(account_id);
             }
         }
-        if let Some(payer) = payer_id {
-            if seen_signers.insert(*payer.value()) {
-                signing_accounts.push(payer);
-            }
+        if let Some(payer) = payer_id
+            && seen_signers.insert(*payer.value())
+        {
+            signing_accounts.push(payer);
         }
         if signing_accounts.is_empty() {
             return Err(SdkError::InvalidArgument(
