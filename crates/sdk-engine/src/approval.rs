@@ -66,6 +66,22 @@ impl ApprovalPrompt {
             } => description.clone().unwrap_or_else(|| {
                 format!("Contract call to {}", hex::encode(program_id.to_bytes()))
             }),
+            RequestKind::MultiActorPubTx {
+                mentions,
+                root_index,
+                description,
+                ..
+            } => description.clone().unwrap_or_else(|| {
+                let root_prog = mentions
+                    .get(*root_index)
+                    .map(|m| m.program_id.to_string())
+                    .unwrap_or_else(|| "unknown".to_string());
+                format!(
+                    "Multi-actor public tx ({} mentions, root program {})",
+                    mentions.len(),
+                    root_prog
+                )
+            }),
         }
     }
 }

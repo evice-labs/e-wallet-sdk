@@ -30,7 +30,7 @@ pub use identity::{
     AttestationPayload, IdentityCommitment, IdentitySecret, RegistrationPayload, ScopedNullifier,
 };
 pub use pow::{BridgeDepositStatusView, ChannelDepositResult, PowBridgeManager, PowStatusView};
-pub use request::{PendingRequest, RequestId, RequestStatus};
+pub use request::{PendingRequest, PubTxIdentity, PubTxMention, RequestId, RequestStatus};
 pub use session::{GrantKind, SessionGrant, SessionId};
 
 /// SDK version string, returned by `sdk_info()`.
