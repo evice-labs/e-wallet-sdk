@@ -209,6 +209,21 @@ pub trait DAppApi {
         description: Option<String>,
     ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
 
+    /// Propose an arbitrary multi-actor public transaction (`send_pub_tx_paid_by`).
+    ///
+    /// Supports per-actor `program_id` selection (e.g. dual signer grants for both a dApp
+    /// program and `NATIVE_TOKEN_PROGRAM_ID` in a single tx), `PublicPda` admission seeds,
+    /// per-actor `authorizes` control, custom `root_index`, and optional explicit `payer_id`.
+    fn propose_pub_tx(
+        &self,
+        session_id: &SessionId,
+        mentions: Vec<crate::request::PubTxMention>,
+        root_index: usize,
+        payer_id: Option<AccountId>,
+        calldata: Vec<u8>,
+        description: Option<String>,
+    ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
+
     fn list_token_holdings(
         &self,
         session_id: &SessionId,

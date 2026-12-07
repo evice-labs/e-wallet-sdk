@@ -41,6 +41,38 @@ impl fmt::Display for RequestId {
     }
 }
 
+fn default_authorizes() -> bool {
+    true
+}
+
+/// Identity of an account referenced in a multi-actor public transaction (`send_pub_tx`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PubTxIdentity {
+    Public {
+        account_id: AccountId,
+    },
+    PublicNoSign {
+        account_id: AccountId,
+    },
+    /// Public Program Derived Account (PDA) identified by `(pda_program, seed)`.
+    /// Enables LEZ `admission_evidence` when the PDA does not yet exist on-chain.
+    PublicPda {
+        pda_program: AccountId,
+        seed: [u8; 32],
+    },
+}
+
+/// Structured per-actor account mention for multi-actor `send_pub_tx`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PubTxMention {
+    pub identity: PubTxIdentity,
+    pub program_id: AccountId,
+    /// Whether this actor grants signing authorization (defaults to `true`).
+    #[serde(default = "default_authorizes")]
+    pub authorizes: bool,
+}
+
 /// The kind of operation a request represents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum RequestKind {
@@ -64,6 +96,13 @@ pub enum RequestKind {
         program_id: AccountId,
         payer_id: AccountId,
         mentions: Vec<AccountId>,
+        calldata: Vec<u8>,
+        description: Option<String>,
+    },
+    MultiActorPubTx {
+        mentions: Vec<PubTxMention>,
+        root_index: usize,
+        payer_id: Option<AccountId>,
         calldata: Vec<u8>,
         description: Option<String>,
     },

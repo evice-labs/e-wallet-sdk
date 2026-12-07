@@ -165,6 +165,24 @@ char *e_wallet_propose_contract_call(struct FfiSdkEngine *engine,
                                      const char *description);
 
 /**
+ * Propose an arbitrary multi-actor public transaction (`send_pub_tx_paid_by`).
+ *
+ * - `mentions_json`: JSON array of `{kind, account_id?, program_id, pda_program?, seed_hex?, authorizes?}`.
+ *   `program_id` accepts Base58/hex AccountId or `"native"` / `"NATIVE_TOKEN_PROGRAM_ID"`.
+ * - `root_index`: Index into `mentions_json` identifying the root actor receiving `calldata_hex`.
+ * - `payer_id`: Optional fee payer AccountId string (NULL or empty string lets wallet pick).
+ * - `calldata_hex`: Hex-encoded instruction calldata (e.g. custom Borsh message).
+ * - `description`: Optional human-readable summary displayed in the wallet approval prompt.
+ */
+char *e_wallet_propose_pub_tx(struct FfiSdkEngine *engine,
+                              const char *session_id,
+                              const char *mentions_json,
+                              uint32_t root_index,
+                              const char *payer_id,
+                              const char *calldata_hex,
+                              const char *description);
+
+/**
  * List token holdings accessible to the session.
  */
 char *e_wallet_list_token_holdings(struct FfiSdkEngine *engine, const char *session_id);

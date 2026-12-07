@@ -2,6 +2,16 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
+## [v0.4.2] - 2026-12-07
+
+### Arbitrary Multi-Actor Public Transactions (`propose_pub_tx`)
+- **Engine Data Model & Dispatch (`crates/sdk-engine/src/request.rs`, `crates/sdk-engine/src/api/mod.rs`, `crates/sdk-engine/src/api/dapp.rs`, `crates/sdk-engine/src/approval.rs`):**
+  - Added `PubTxIdentity` (`Public`, `PublicNoSign`, `PublicPda { pda_program, seed: [u8; 32] }`), `PubTxMention { identity, program_id, authorizes }`, and `RequestKind::MultiActorPubTx`.
+  - Implemented `DAppApi::propose_pub_tx` forwarding per-actor `wallet::AccountMention` entries (including dual signer grants across distinct programs such as a dApp program + `NATIVE_TOKEN_PROGRAM_ID`, `PublicPda` admission evidence via `PdaSeed`, per-actor `without_authorization()`, custom `root_index`, and optional `payer_id`) to `send_pub_tx_paid_by`.
+  - Enforced `GrantKind::Propose` across every signing account and fee payer, and enriched `ApprovalPrompt` with root program, signer grant targets, PDA count, and a multi-program `NATIVE_TOKEN_PROGRAM` signing warning.
+- **C-ABI FFI & Header (`crates/sdk-ffi/src/dapp.rs`, `crates/sdk-ffi/src/dto.rs`, `crates/sdk-ffi/Cargo.toml`, `include/e_wallet_sdk.h`):**
+  - Exported `e_wallet_propose_pub_tx(engine, session_id, mentions_json, root_index, payer_id, calldata_hex, description)` accepting `"native"` / `"NATIVE_TOKEN_PROGRAM_ID"` program aliases and `pda_program` fallback to `program_id`, with unit tests for dual-signer + PDA parsing.
+
 ## [v0.4.1] - 2026-12-06
 
 ### Deterministic L1 ➝ LEZ Bridge Deposit Settlement Status

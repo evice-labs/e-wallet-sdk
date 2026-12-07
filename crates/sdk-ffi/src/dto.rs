@@ -225,6 +225,7 @@ impl From<&ApprovalPrompt> for ApprovalPromptDto {
                 RequestKind::TokenTransfer { .. } => "token_transfer".to_string(),
                 RequestKind::GenericCall { .. } => "generic_call".to_string(),
                 RequestKind::ContractCall { .. } => "contract_call".to_string(),
+                RequestKind::MultiActorPubTx { .. } => "pub_tx".to_string(),
             },
             effects: p.effects.clone(),
             verification_status: p.verification_status.clone(),

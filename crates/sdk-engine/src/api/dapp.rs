@@ -857,6 +857,245 @@ impl DAppApi for SdkEngine {
         Ok(request_id)
     }
 
+    async fn propose_pub_tx(
+        &self,
+        session_id: &SessionId,
+        mentions: Vec<crate::request::PubTxMention>,
+        root_index: usize,
+        payer_id: Option<AccountId>,
+        calldata: Vec<u8>,
+        description: Option<String>,
+    ) -> SdkResult<RequestId> {
+        use crate::request::PubTxIdentity;
+        use std::collections::BTreeSet;
+
+        if mentions.is_empty() {
+            return Err(SdkError::InvalidArgument(
+                "mentions must not be empty".to_string(),
+            ));
+        }
+        if root_index >= mentions.len() {
+            return Err(SdkError::InvalidArgument(format!(
+                "root_index ({}) out of bounds for {} mentions",
+                root_index,
+                mentions.len()
+            )));
+        }
+
+        // Collect every account that will sign or pay fees and enforce Propose grant on each.
+        let mut signing_accounts: Vec<AccountId> = Vec::new();
+        let mut seen_signers: BTreeSet<[u8; 32]> = BTreeSet::new();
+        for m in &mentions {
+            if let PubTxIdentity::Public { account_id } = m.identity
+                && seen_signers.insert(*account_id.value())
+            {
+                signing_accounts.push(account_id);
+            }
+        }
+        if let Some(payer) = payer_id
+            && seen_signers.insert(*payer.value())
+        {
+            signing_accounts.push(payer);
+        }
+        if signing_accounts.is_empty() {
+            return Err(SdkError::InvalidArgument(
+                "multi-actor pub tx requires at least one public signing mention or explicit payer_id"
+                    .to_string(),
+            ));
+        }
+        for acc in &signing_accounts {
+            self.require_grant(session_id, acc, GrantKind::Propose)
+                .await?;
+        }
+
+        let native_prog = lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID;
+        let root_program = mentions[root_index].program_id;
+
+        // Build human-readable summary, effects, and security warnings for ApprovalModal.
+        let mut granted_programs: Vec<AccountId> = Vec::new();
+        let mut pda_count: usize = 0;
+        for m in &mentions {
+            if matches!(m.identity, PubTxIdentity::Public { .. })
+                && m.authorizes
+                && !granted_programs.contains(&m.program_id)
+            {
+                granted_programs.push(m.program_id);
+            }
+            if matches!(m.identity, PubTxIdentity::PublicPda { .. }) {
+                pda_count += 1;
+            }
+        }
+
+        let fmt_prog = |p: &AccountId| -> String {
+            if *p == native_prog {
+                "NATIVE_TOKEN_PROGRAM".to_string()
+            } else {
+                let s = p.to_string();
+                if s.len() > 14 {
+                    format!("{}...", &s[..14])
+                } else {
+                    s
+                }
+            }
+        };
+
+        let request = PendingRequest::new(
+            session_id.clone(),
+            RequestKind::MultiActorPubTx {
+                mentions: mentions.clone(),
+                root_index,
+                payer_id,
+                calldata: calldata.clone(),
+                description: description.clone(),
+            },
+        );
+        let request_id = request.id.clone();
+
+        let decoded = self.decoders.decode(&root_program, &calldata);
+        let summary = if let Some(ref desc) = description {
+            desc.clone()
+        } else if decoded.operation != "Unknown" {
+            format!("{}: {}", decoded.program, decoded.operation)
+        } else {
+            ApprovalPrompt::auto_summary(&request)
+        };
+
+        let granted_labels: Vec<String> = granted_programs.iter().map(fmt_prog).collect();
+        let effects_desc = format!(
+            "Multi-actor tx: root={}, signer grants=[{}], mentions={}, PDAs={}, calldata={} bytes",
+            fmt_prog(&root_program),
+            granted_labels.join(", "),
+            mentions.len(),
+            pda_count,
+            calldata.len()
+        );
+
+        let mut warnings: Vec<String> = Vec::new();
+        if granted_programs.contains(&native_prog) && granted_programs.len() > 1 {
+            warnings.push(
+                "Grants NATIVE_TOKEN_PROGRAM signing authority alongside another program in a single transaction"
+                    .to_string(),
+            );
+        }
+
+        let verification = self.verifier.verify(&root_program).await;
+
+        let prompt = ApprovalPrompt {
+            request: request.clone(),
+            summary,
+            dapp_identity: self
+                .sessions
+                .get(session_id)
+                .await
+                .map(|s| s.caller_identity.clone())
+                .unwrap_or_else(|| "unknown".into()),
+            effects: Some(effects_desc),
+            verification_status: Some(verification.to_string()),
+            warnings,
+        };
+
+        self.requests.insert(request).await;
+        self.tx_queue
+            .enqueue(crate::queue::QueueEntry {
+                request_id: request_id.clone(),
+                priority: 0,
+            })
+            .await;
+
+        let handler = self.approval_handler.clone();
+        let requests = self.requests.clone();
+        let wallet = self.wallet.clone();
+        let submitted_tx_nonces = self.submitted_tx_nonces.clone();
+        let rid = request_id.clone();
+        let timeout = self.config.approval_timeout;
+        let nonce_track_account = payer_id.or_else(|| signing_accounts.first().copied());
+
+        tokio::spawn(async move {
+            let decision = handler.request_approval(prompt, timeout).await;
+            match decision {
+                ApprovalDecision::Approve => {
+                    requests.set_status(&rid, RequestStatus::Approved).await;
+                    let guard = wallet.lock().await;
+                    let Some(w) = guard.as_ref() else {
+                        requests
+                            .set_status(
+                                &rid,
+                                RequestStatus::Failed {
+                                    reason: "Wallet is locked".into(),
+                                },
+                            )
+                            .await;
+                        return;
+                    };
+
+                    let mut accounts = Vec::with_capacity(mentions.len());
+                    for m in &mentions {
+                        let identity = match m.identity {
+                            PubTxIdentity::Public { account_id } => {
+                                wallet::AccountIdentity::Public(account_id)
+                            }
+                            PubTxIdentity::PublicNoSign { account_id } => {
+                                wallet::AccountIdentity::PublicNoSign(account_id)
+                            }
+                            PubTxIdentity::PublicPda { pda_program, seed } => {
+                                wallet::AccountIdentity::PublicPda {
+                                    program: pda_program,
+                                    seed: lee_core::program::PdaSeed::new(seed),
+                                }
+                            }
+                        };
+                        let mention = identity.select_program_actor_state(m.program_id);
+                        let mention = if m.authorizes {
+                            mention
+                        } else {
+                            mention.without_authorization()
+                        };
+                        accounts.push(mention);
+                    }
+
+                    let pre_nonce = if let Some(track_acc) = nonce_track_account {
+                        w.get_accounts_nonces(&[track_acc])
+                            .await
+                            .ok()
+                            .and_then(|v| v.into_iter().next())
+                            .map(|n| (track_acc, n))
+                    } else {
+                        None
+                    };
+
+                    match w
+                        .send_pub_tx_paid_by(accounts, root_index, calldata, payer_id)
+                        .await
+                    {
+                        Ok(tx_hash) => {
+                            if let Some((acc, tx_nonce)) = pre_nonce {
+                                submitted_tx_nonces.insert(hex::encode(tx_hash), (acc, tx_nonce));
+                            }
+                            requests
+                                .set_status(&rid, RequestStatus::Submitted { tx_hash })
+                                .await;
+                        }
+                        Err(e) => {
+                            requests
+                                .set_status(
+                                    &rid,
+                                    RequestStatus::Failed {
+                                        reason: format!("{:?}", e),
+                                    },
+                                )
+                                .await;
+                        }
+                    }
+                }
+                ApprovalDecision::Reject => {
+                    requests.set_status(&rid, RequestStatus::Rejected).await;
+                }
+            }
+        });
+
+        Ok(request_id)
+    }
+
     async fn list_token_holdings(
         &self,
         session_id: &SessionId,
