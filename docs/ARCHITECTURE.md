@@ -162,6 +162,8 @@ pub trait OwnerApi {
     fn lock(&self) -> Future<Output = SdkResult<()>>;
     fn unlock(&self, password: &str) -> Future<Output = SdkResult<()>>;
     fn change_password(&self, old_password: &str, new_password: &str) -> Future<Output = SdkResult<()>>;
+    fn export_mnemonic(&self, password: &str) -> Future<Output = SdkResult<Zeroizing<String>>>;
+    fn set_seed_backed_up(&self, backed_up: bool) -> Future<Output = SdkResult<()>>;
     fn create_account_public(&self, label: Option<String>) -> Future<Output = SdkResult<AccountId>>;
     fn create_account_private(&self, label: Option<String>) -> Future<Output = SdkResult<AccountId>>;
     fn list_all_accounts(&self) -> Future<Output = SdkResult<Vec<AccountView>>>;
@@ -551,7 +553,8 @@ To ensure desktop user interfaces and automated reconcilers receive accurate, no
 | **Accidental Storage Overwrite**                       | Guard checks pre-existing files; requires explicit `--force` flag before re-initializing existing directories.                                                                    | `cli/src/main.rs`                                                          |
 | **False Success on Empty Directory**                   | `ensure_wallet_exists` enforces storage verification prior to executing wallet/account operations.                                                                                | `cli/src/main.rs`                                                          |
 | **Keystore Authentication Bypass on Unlock**           | Verifies passphrases against encrypted storage file on disk via `wallet::storage::Storage::from_path`, preventing unauthorized state unlocking with arbitrary passwords.          | `api/owner.rs` (`unlock`)                                                  |
-| **Passphrase Rotation Vulnerability**                  | Validates current password against on-disk keystore before re-encrypting with new credentials; prevents unauthorized passphrase resets.                                           | `api/owner.rs` (`change_password`)                                         |
+| **Passphrase Rotation Vulnerability**                  | Validates current password against on-disk keystore and seed vault before atomic re-encryption; prevents partial/unauthorized resets.                                                | `api/owner.rs`, `vault.rs`                                                 |
+| **Recovery Phrase Exposure**                           | Mnemonic sealed at rest in `0o600` `seed_vault.json` via Argon2id + AES-256-GCM (`evice-wallet/seed-vault/v1`); requires unlocked wallet + passphrase verification to export.          | `vault.rs`, `api/owner.rs`                                                 |
 | **Unregistered LNS Handle Fund Loss**                  | Pre-flight destination resolution verifies LNS records exist on-chain and hold valid public receiving keys before transaction creation; rejects unresolvable domains immediately. | `api/engine.rs`, `resolve/lns.rs`                                          |
 | **Tampered / Forged LNS Profiles**                     | Authenticated AES-256-GCM tag verification bound to associated data `logos-names/v5/record`, followed by strict `profile.name == input_name` consistency checking.                | `resolve/lns.rs`                                                           |
 | **Asymmetric Deposit Trap (Private Shard Asset Lock)** | Pre-flight transaction validation rejects transparent self-shielding attempts from private accounts; prevents permanent asset lockups on transparent shards.                      | `api/dapp.rs` |

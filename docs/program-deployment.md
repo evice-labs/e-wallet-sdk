@@ -1,6 +1,6 @@
 ## Evice Wallet SDK — On-Chain Smart Contract Deployment & Dispatcher Guide
 
-> **Official Developer Guide** for compiling, deploying, and dispatching transactions to on-chain smart contracts within the Logos Execution Zone (LEZ) ecosystem using the Evice Wallet Provider SDK.
+> **Official Developer Guide** for compiling, deploying, and dispatching transactions to on-chain smart contracts on the Logos Execution Zone (LEZ) using the Evice Wallet Provider SDK.
 
 ## 1. Architectural Overview
 

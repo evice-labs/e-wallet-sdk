@@ -104,7 +104,8 @@ e-wallet-sdk/
 - Atomic persistence using write-then-rename (`.tmp` → target file) preventing state corruption during unexpected crashes or power loss.
 - Automatic `.bak` backup retention and fallback recovery.
 - Durable account alias mapping (`account_labels`) ensuring account renames overwrite prior aliases and survive restarts.
-- Master vault passphrase rotation (`OwnerApi::change_password`) verifying current credentials before re-encrypting persistent keystores.
+- Master vault passphrase rotation (`OwnerApi::change_password`) verifying current credentials before re-encrypting both `wallet_storage.json` and `seed_vault.json`.
+- **Encrypted Recovery Phrase Vault & Backup Tracking (`vault.rs`, `seed_vault.json`, `sdk_state.json`):** Creates/restores a companion `seed_vault.json` sealed with Argon2id (64 MiB, 3 iterations, 4 lanes) + AES-256-GCM (`0o600` atomic writes + `Zeroizing` plaintext buffers), tracks `seed_backed_up` in `SdkPersistentState` and `has_seed_vault` / `seed_backed_up` in `SdkInfo`, exposes password-gated `OwnerApi::export_mnemonic` and `OwnerApi::set_seed_backed_up`, and distinguishes legacy keystores via `SdkError::SeedVaultNotFound`.
 - **Graceful Encrypted Keystore Cold-Start:** When `wallet_storage.json` is encrypted on disk and the host initializes the engine with an empty passphrase at cold start, `SdkEngine::open_or_init` boots into an in-memory placeholder state with `store.state().locked = true` rather than failing with a null handle. Calling `OwnerApi::unlock(password)` decrypts and instantiates the full `WalletCore` and restores the root identity accountability secret.
 - **Automated Post-Transaction Key-Chain Tracking:** Privacy-preserving transactions awaiting block inclusion poll the sequencer (`poller().poll_tx`) and invoke `key_chain.follow_transaction` to advance unspent note commitments and nullifiers in `wallet_storage.json`.
 - **Chain Tip Synchronization for Refund Sweeping:** Creating or restoring wallets fast-forwards the sync cursor via `start_at_chain_tip()`, ensuring the wallet stays within `MAX_SWEEP_SCAN_BLOCKS = 64` to claim asynchronous fee refund notes automatically.
@@ -123,7 +124,7 @@ e-wallet-sdk/
 - Native C-ABI surface (`extern "C"`) exporting opaque engine handles (`FfiSdkEngine`), built as `cdylib`, `staticlib`, and `rlib`.
 - Panic-safe execution boundary wrapping operations in `catch_unwind` and returning ABI-safe JSON payloads (`{"ok": true, ...}` / `{"ok": false, "error": "..."}`).
 - Non-blocking approval bridge (`FfiApprovalCallback`) supporting synchronous decisions and asynchronous deferred decision submission (`e_wallet_submit_approval_decision`) for Qt/QML modals.
-- Complete coverage of `OwnerApi` (including `e_wallet_change_password` and `e_wallet_set_account_label`), `DAppApi`, and Identity Accountability APIs.
+- Complete coverage of `OwnerApi` (including `e_wallet_change_password`, `e_wallet_export_mnemonic`, `e_wallet_set_seed_backed_up`, and `e_wallet_set_account_label`), `DAppApi`, and Identity Accountability APIs.
 - Header generation via `cbindgen` producing [`include/e_wallet_sdk.h`](include/e_wallet_sdk.h) with strict C/C++ linkage guards.
 
 #### 10. Comprehensive Command-Line Interface (`crates/cli`, `evice-wallet`)
