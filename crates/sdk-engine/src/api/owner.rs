@@ -1,5 +1,20 @@
 use super::*;
 
+fn sync_seed_vault_on_write(
+    seed_vault_path: &std::path::Path,
+    mnemonic: &Mnemonic,
+    password: &str,
+) -> SdkResult<()> {
+    if !password.is_empty() {
+        crate::vault::SeedVault::seal_to_path(seed_vault_path, mnemonic, password)
+    } else if seed_vault_path.exists() {
+        let _ = std::fs::remove_file(seed_vault_path);
+        Ok(())
+    } else {
+        Ok(())
+    }
+}
+
 impl OwnerApi for SdkEngine {
     async fn create_wallet(&self, password: &str) -> SdkResult<Mnemonic> {
         let config_path = self.config.wallet_config_path.clone();
@@ -24,6 +39,7 @@ impl OwnerApi for SdkEngine {
         let mut wallet = new_wallet;
         let _ = wallet.start_at_chain_tip().await;
         wallet.store_persistent_data().map_err(SdkError::Internal)?;
+        sync_seed_vault_on_write(&self.config.seed_vault_path, &mnemonic, password)?;
         *self.wallet.lock().await = Some(wallet);
 
         let mut store = self.store.lock().await;
@@ -32,6 +48,7 @@ impl OwnerApi for SdkEngine {
         *self.identity_secret.lock().await = Some(identity);
 
         store.state_mut().locked = false;
+        store.state_mut().seed_backed_up = false;
         store.save().map_err(SdkError::Internal)?;
 
         Ok(mnemonic)
@@ -64,6 +81,7 @@ impl OwnerApi for SdkEngine {
             wallet.set_password(password).map_err(SdkError::Internal)?;
         }
         wallet.store_persistent_data().map_err(SdkError::Internal)?;
+        sync_seed_vault_on_write(&self.config.seed_vault_path, mnemonic, password)?;
         *guard = Some(wallet);
 
         let seed = mnemonic.to_seed(password);
@@ -72,6 +90,7 @@ impl OwnerApi for SdkEngine {
 
         let mut store = self.store.lock().await;
         store.state_mut().locked = false;
+        store.state_mut().seed_backed_up = true;
         store.save().map_err(SdkError::Internal)?;
         Ok(())
     }
@@ -139,15 +158,67 @@ impl OwnerApi for SdkEngine {
         {
             return Err(SdkError::InvalidPassword);
         }
+        let existing_phrase = if self.config.seed_vault_path.exists() {
+            if new_password.is_empty() {
+                return Err(SdkError::InvalidArgument(
+                    "New password cannot be empty when re-keying seed vault".into(),
+                ));
+            }
+            Some(crate::vault::SeedVault::open_from_path(
+                &self.config.seed_vault_path,
+                old_password,
+            )?)
+        } else {
+            None
+        };
         let mut guard = self.wallet.lock().await;
         let wallet = guard.as_mut().ok_or(SdkError::WalletLocked)?;
         wallet
             .set_password(new_password)
             .map_err(SdkError::Internal)?;
+        if let Some(phrase) = existing_phrase {
+            crate::vault::SeedVault::seal_phrase_to_path(
+                &self.config.seed_vault_path,
+                &phrase,
+                new_password,
+            )?;
+        }
         let mut store = self.store.lock().await;
         store.state_mut().locked = false;
         store.save().map_err(SdkError::Internal)?;
         log::info!("Wallet encryption password changed successfully");
+        Ok(())
+    }
+
+    async fn export_mnemonic(&self, password: &str) -> SdkResult<zeroize::Zeroizing<String>> {
+        {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+        {
+            let guard = self.wallet.lock().await;
+            if guard.is_none() {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+        if !self.config.seed_vault_path.exists() {
+            return Err(SdkError::SeedVaultNotFound);
+        }
+        if password.is_empty() {
+            return Err(SdkError::InvalidPassword);
+        }
+        crate::vault::SeedVault::open_from_path(&self.config.seed_vault_path, password)
+    }
+
+    async fn set_seed_backed_up(&self, backed_up: bool) -> SdkResult<()> {
+        let mut store = self.store.lock().await;
+        if store.state().locked {
+            return Err(SdkError::WalletLocked);
+        }
+        store.state_mut().seed_backed_up = backed_up;
+        store.save().map_err(SdkError::Internal)?;
         Ok(())
     }
 

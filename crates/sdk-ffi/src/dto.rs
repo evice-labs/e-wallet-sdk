@@ -9,6 +9,8 @@ pub struct SdkInfoDto {
     pub network: String,
     pub wallet_initialized: bool,
     pub wallet_locked: bool,
+    pub has_seed_vault: bool,
+    pub seed_backed_up: bool,
 }
 
 impl From<&SdkInfo> for SdkInfoDto {
@@ -19,6 +21,8 @@ impl From<&SdkInfo> for SdkInfoDto {
             network: info.network.clone(),
             wallet_initialized: info.wallet_initialized,
             wallet_locked: info.wallet_locked,
+            has_seed_vault: info.has_seed_vault,
+            seed_backed_up: info.seed_backed_up,
         }
     }
 }

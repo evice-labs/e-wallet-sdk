@@ -77,11 +77,13 @@ Retrieves engine metadata, API compatibility version, and runtime status.
 ```json
 {
   "ok": true,
-  "sdk_version": "0.4.0",
+  "sdk_version": "0.4.3",
   "api_version": 1,
   "network": "testnet-0.4",
   "wallet_initialized": true,
-  "wallet_locked": false
+  "wallet_locked": false,
+  "has_seed_vault": true,
+  "seed_backed_up": true
 }
 ```
 
@@ -357,7 +359,9 @@ Privileged interface restricted to the wallet owner / host environment:
 | `e_wallet_restore_wallet(engine, mnemonic, password)` | Restores an existing wallet from a 12- or 24-word recovery phrase. | `mnemonic`: Normalized space-delimited phrase; `password`: New passphrase. |
 | `e_wallet_lock(engine)` | Immediately zeroes key material in memory and clears cached session states. | None. |
 | `e_wallet_unlock(engine, password)` | Re-derives encryption keys and unlocks local storage. | `password`: Master passphrase. |
-| `e_wallet_change_password(engine, old_password, new_password)` | Re-encrypts keystore storage and updates the master passphrase. | `old_password`: Current passphrase; `new_password`: New passphrase. |
+| `e_wallet_change_password(engine, old_password, new_password)` | Re-encrypts keystore and seed vault storage and updates the master passphrase. | `old_password`: Current passphrase; `new_password`: New passphrase. |
+| `e_wallet_export_mnemonic(engine, password)` | Decrypts and returns the stored BIP-39 recovery phrase (`{"ok": true, "mnemonic": "..."}`) while unlocked after verifying `password` against `seed_vault.json`. | `password`: Master passphrase. |
+| `e_wallet_set_seed_backed_up(engine, backed_up)` | Persists whether the owner has confirmed backing up the recovery phrase in `sdk_state.json`. | `backed_up`: Boolean backup flag. |
 | `e_wallet_create_account_public(engine, label)` | Derives a new transparent public account (`Public/...`). | `label`: Optional UTF-8 display alias. |
 | `e_wallet_create_account_private(engine, label)` | Derives a new shielded zero-knowledge private account. | `label`: Optional UTF-8 display alias. |
 | `e_wallet_list_all_accounts(engine)` | Lists all registered accounts with labels, types, and balances. | None. |
@@ -374,17 +378,24 @@ Privileged interface restricted to the wallet owner / host environment:
 ### 4.1 Vault Passphrase Rotation (`change_password`)
 Allows the wallet owner to change the master encryption passphrase protecting local keystore storage:
 - **FFI Signature:** `e_wallet_change_password(engine: *mut FfiSdkEngine, old_password: *const c_char, new_password: *const c_char) -> *mut c_char`
-- **Authentication:** Validates `old_password` against current storage credentials before re-encrypting.
+- **Authentication:** Validates `old_password` against current storage and seed vault credentials before re-encrypting both `wallet_storage.json` and `seed_vault.json`.
 - **Success Response:** `{"ok": true}`
 - **Error Response:** `{"ok": false, "error": "InvalidPassword"}` when `old_password` fails validation.
 
-### 4.2 Account Alias & Label Management (`set_account_label`)
+### 4.2 Recovery Phrase Export & Backup Tracking (`export_mnemonic`, `set_seed_backed_up`)
+Enables the wallet owner to inspect the encrypted BIP-39 recovery phrase stored in `seed_vault.json` (when created or restored with a non-empty password) and update persistent backup state:
+- **FFI Signatures:**
+  - `e_wallet_export_mnemonic(engine: *mut FfiSdkEngine, password: *const c_char) -> *mut c_char`
+  - `e_wallet_set_seed_backed_up(engine: *mut FfiSdkEngine, backed_up: bool) -> *mut c_char`
+- **Security & Legacy Behavior:** Requires an unlocked wallet; returns `InvalidPassword` if AES-256-GCM authentication fails, or `SeedVaultNotFound` for legacy keystores created before `seed_vault.json` existed.
+
+### 4.3 Account Alias & Label Management (`set_account_label`)
 Associates a friendly display name with an account:
 - **FFI Signature:** `e_wallet_set_account_label(engine: *mut FfiSdkEngine, account_id: *const c_char, label: *const c_char) -> *mut c_char`
 - **Persistence:** Saved atomically into `SdkPersistentState` (`account_labels`), ensuring that renaming an account replaces previously bound labels and survives process restarts.
 - **Success Response:** `{"ok": true}`
 
-### 4.3 On-Chain Transaction Status Query (`get_transaction_status`)
+### 4.4 On-Chain Transaction Status Query (`get_transaction_status`)
 Queries the current lifecycle / inclusion status of a transaction directly from the LEZ sequencer:
 - **FFI Signature:** `e_wallet_get_transaction_status(engine: *mut FfiSdkEngine, tx_hash: *const c_char) -> *mut c_char`
 - **Parameters:** `tx_hash`: 32-byte transaction hash (64 hex characters, optional `0x` prefix).
@@ -446,6 +457,7 @@ Errors returned inside `{"ok": false, "error": "..."}` adhere to the following c
 | Error Category | Identifier / Prefix | Description | Remediation |
 |---|---|---|---|
 | **Authentication** | `WalletLocked` | Operation attempted while wallet core is locked. | Call `unlock(password)` before invoking the method. |
+| **Seed Vault** | `SeedVaultNotFound` | Keystore was created before encrypted recovery phrase storage or with an empty password. | Back up `wallet_storage.json` directly or restore from your saved seed phrase. |
 | **Session** | `SessionNotFound` / `SessionExpired` | The supplied `session_id` does not exist or has exceeded its TTL. | Re-authenticate via `connect()`. |
 | **Authorization** | `PermissionDenied` | The session lacks required `GrantKind` for the account. | User must authorize access via `grant_account()`. |
 | **Validation** | `InvalidArgument` | Invalid account address, malformed Base58 string, or zero amount. | Correct input parameter format. |

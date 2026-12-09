@@ -35,6 +35,8 @@ pub struct SdkPersistentState {
     pub account_labels: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub token_holdings: Vec<TokenHoldingEntry>,
+    #[serde(default)]
+    pub seed_backed_up: bool,
 }
 
 /// Atomic persistent store.
@@ -170,6 +172,7 @@ mod tests {
             lns_registry_id: None,
             account_labels: std::collections::HashMap::new(),
             token_holdings: Vec::new(),
+            seed_backed_up: false,
         };
         let data = serde_json::to_vec_pretty(&state).unwrap();
         fs::write(&bak_path, &data).unwrap();

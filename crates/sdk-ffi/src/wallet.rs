@@ -160,6 +160,56 @@ pub unsafe extern "C" fn e_wallet_change_password(
     })
 }
 
+/// Export the encrypted BIP-39 recovery phrase after verifying `password`.
+/// Returns JSON: `{"ok":true, "mnemonic":"word1 word2 ..."}` or `{"ok":false, "error":"..."}`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_export_mnemonic(
+    engine: *mut FfiSdkEngine,
+    password: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let pass_str = match unsafe { parse_c_str(password) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let ffi = unsafe { &*engine };
+        match ffi.runtime.block_on(ffi.engine.export_mnemonic(pass_str)) {
+            Ok(mnemonic) => {
+                let json = serde_json::json!({
+                    "ok": true,
+                    "mnemonic": &*mnemonic,
+                });
+                to_c_string(&json.to_string())
+            }
+            Err(e) => error_json(&format!("{:?}", e)),
+        }
+    })
+}
+
+/// Mark whether the user has confirmed backing up their recovery phrase.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_set_seed_backed_up(
+    engine: *mut FfiSdkEngine,
+    backed_up: bool,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.set_seed_backed_up(backed_up))
+        {
+            Ok(_) => success_json(),
+            Err(e) => error_json(&format!("{:?}", e)),
+        }
+    })
+}
+
 /// Create a new public account with an optional label.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn e_wallet_create_account_public(

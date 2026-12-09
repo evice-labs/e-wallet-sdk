@@ -45,6 +45,8 @@ pub enum SdkError {
     RecipientNotInitialized,
     #[error("incorrect password — cannot unlock wallet")]
     InvalidPassword,
+    #[error("recovery phrase is not stored in this keystore")]
+    SeedVaultNotFound,
 
     // Name resolution errors
     #[error("name not found: {0}")]

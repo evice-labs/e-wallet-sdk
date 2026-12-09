@@ -463,4 +463,90 @@ mod tests {
 
         unsafe { e_wallet_engine_free(engine) };
     }
+
+    fn read_and_free_json(ptr: *mut c_char) -> serde_json::Value {
+        assert!(!ptr.is_null());
+        let s = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        unsafe { e_wallet_free_string(ptr) };
+        serde_json::from_str(&s).unwrap()
+    }
+
+    #[test]
+    fn test_ffi_seed_vault_backup_and_reveal_lifecycle() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("test_e_wallet_seed_vault_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let path_str = CString::new(tmp_dir.to_str().unwrap()).unwrap();
+
+        let engine = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
+        assert!(!engine.is_null());
+
+        let pass1 = CString::new("initial-pass-123").unwrap();
+        let created = read_and_free_json(unsafe { e_wallet_create_wallet(engine, pass1.as_ptr()) });
+        assert_eq!(created["ok"], true);
+        let original_mnemonic = created["mnemonic"].as_str().unwrap().to_string();
+
+        let info1 = read_and_free_json(unsafe { e_wallet_sdk_info(engine) });
+        assert_eq!(info1["ok"], true);
+        assert_eq!(info1["has_seed_vault"], true);
+        assert_eq!(info1["seed_backed_up"], false);
+
+        let wrong = CString::new("wrong-pass-123").unwrap();
+        let exp_wrong =
+            read_and_free_json(unsafe { e_wallet_export_mnemonic(engine, wrong.as_ptr()) });
+        assert_eq!(exp_wrong["ok"], false);
+
+        let exp_ok =
+            read_and_free_json(unsafe { e_wallet_export_mnemonic(engine, pass1.as_ptr()) });
+        assert_eq!(exp_ok["ok"], true);
+        assert_eq!(exp_ok["mnemonic"], original_mnemonic);
+
+        let mark_res = read_and_free_json(unsafe { e_wallet_set_seed_backed_up(engine, true) });
+        assert_eq!(mark_res["ok"], true);
+        let info2 = read_and_free_json(unsafe { e_wallet_sdk_info(engine) });
+        assert_eq!(info2["seed_backed_up"], true);
+
+        let pass2 = CString::new("rotated-pass-456").unwrap();
+        let chg_res = read_and_free_json(unsafe {
+            e_wallet_change_password(engine, pass1.as_ptr(), pass2.as_ptr())
+        });
+        assert_eq!(chg_res["ok"], true);
+
+        let exp_old =
+            read_and_free_json(unsafe { e_wallet_export_mnemonic(engine, pass1.as_ptr()) });
+        assert_eq!(exp_old["ok"], false);
+        let exp_new =
+            read_and_free_json(unsafe { e_wallet_export_mnemonic(engine, pass2.as_ptr()) });
+        assert_eq!(exp_new["ok"], true);
+        assert_eq!(exp_new["mnemonic"], original_mnemonic);
+
+        let lock_res = read_and_free_json(unsafe { e_wallet_lock(engine) });
+        assert_eq!(lock_res["ok"], true);
+        let exp_locked =
+            read_and_free_json(unsafe { e_wallet_export_mnemonic(engine, pass2.as_ptr()) });
+        assert_eq!(exp_locked["ok"], false);
+
+        let unlock_res = read_and_free_json(unsafe { e_wallet_unlock(engine, pass2.as_ptr()) });
+        assert_eq!(unlock_res["ok"], true);
+        let exp_unlocked =
+            read_and_free_json(unsafe { e_wallet_export_mnemonic(engine, pass2.as_ptr()) });
+        assert_eq!(exp_unlocked["ok"], true);
+        assert_eq!(exp_unlocked["mnemonic"], original_mnemonic);
+
+        let restored_phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+        let mnem_cstr = CString::new(restored_phrase).unwrap();
+        let rest_res = read_and_free_json(unsafe {
+            e_wallet_restore_wallet(engine, mnem_cstr.as_ptr(), pass2.as_ptr())
+        });
+        assert_eq!(rest_res["ok"], true);
+        let info3 = read_and_free_json(unsafe { e_wallet_sdk_info(engine) });
+        assert_eq!(info3["has_seed_vault"], true);
+        assert_eq!(info3["seed_backed_up"], true);
+        let exp_restored =
+            read_and_free_json(unsafe { e_wallet_export_mnemonic(engine, pass2.as_ptr()) });
+        assert_eq!(exp_restored["mnemonic"], restored_phrase);
+
+        unsafe { e_wallet_engine_free(engine) };
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
 }
