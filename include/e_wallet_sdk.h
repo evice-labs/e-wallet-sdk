@@ -276,18 +276,17 @@ char *e_wallet_prepare_identity_registration(struct FfiSdkEngine *engine,
                                              uint8_t threshold_k);
 
 /**
- * Start EmPoWer PoW mining across `threads` worker threads and notify L1 node (`PUT /pow/mining/start`).
+ * Start EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/start`).
  */
-char *e_wallet_pow_start_mining(struct FfiSdkEngine *engine,
-                                uint32_t threads);
+char *e_wallet_pow_start_mining(struct FfiSdkEngine *engine, uint32_t threads);
 
 /**
- * Stop EmPoWer PoW mining and notify L1 node (`PUT /pow/mining/stop`).
+ * Stop EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/stop`).
  */
 char *e_wallet_pow_stop_mining(struct FfiSdkEngine *engine);
 
 /**
- * Query current EmPoWer PoW mining telemetry and unbridged L1 reward balance (`GET /pow/status`).
+ * Query live EmPoWer PoW mining status and L1 balance (`GET /pow/status`, `GET /pow/rewards/claimable`, `GET /wallet/{pk}/balance`).
  */
 char *e_wallet_pow_status(struct FfiSdkEngine *engine);
 
@@ -341,6 +340,17 @@ char *e_wallet_unlock(struct FfiSdkEngine *engine, const char *password);
 char *e_wallet_change_password(struct FfiSdkEngine *engine,
                                const char *old_password,
                                const char *new_password);
+
+/**
+ * Export the encrypted BIP-39 recovery phrase after verifying `password`.
+ * Returns JSON: `{"ok":true, "mnemonic":"word1 word2 ..."}` or `{"ok":false, "error":"..."}`.
+ */
+char *e_wallet_export_mnemonic(struct FfiSdkEngine *engine, const char *password);
+
+/**
+ * Mark whether the user has confirmed backing up their recovery phrase.
+ */
+char *e_wallet_set_seed_backed_up(struct FfiSdkEngine *engine, bool backed_up);
 
 /**
  * Create a new public account with an optional label.
