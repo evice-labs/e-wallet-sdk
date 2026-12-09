@@ -2,6 +2,19 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
+## [v0.4.3] - 2026-12-09
+
+### Encrypted Recovery Phrase Vault & Backup Status (`export_mnemonic`, `set_seed_backed_up`)
+- **Encrypted Seed Vault (`crates/sdk-engine/src/vault.rs`, `crates/sdk-engine/src/error.rs`):**
+  - Added `SeedVault` (`seed_vault.json`) sealing BIP-39 recovery phrases under the user's master passphrase with Argon2id (64 MiB, 3 passes, 4 lanes; bounded KDF validation on load) + AES-256-GCM authenticated encryption (AAD `evice-wallet/seed-vault/v1`), atomic POSIX writes (`0o600` on Unix + `fsync` + temporary file cleanup on failure), and `Zeroizing` plaintext handling.
+  - Added `SdkError::SeedVaultNotFound` to distinguish legacy pre-v0.4.3 keystores without `seed_vault.json`.
+- **Owner & SDK Info Persistence (`crates/sdk-engine/src/store.rs`, `crates/sdk-engine/src/api/`):**
+  - Extended `SdkPersistentState` (`sdk_state.json`) with `seed_backed_up: bool` (`#[serde(default)]`) and `SdkInfo` / `SdkInfoDto` with `has_seed_vault` and `seed_backed_up`.
+  - Added `OwnerApi::export_mnemonic(password)` (requires unlocked wallet + AEAD passphrase verification against `seed_vault.json`) and `OwnerApi::set_seed_backed_up(backed_up)` (requires unlocked wallet).
+  - Updated `create_wallet` (`seed_backed_up = false`) and `restore_wallet` (`seed_backed_up = true`) via shared `sync_seed_vault_on_write`, and updated `change_password` to decrypt `seed_vault.json` against `old_password` before mutating `wallet_storage.json`, then re-seal under `new_password`.
+- **C-ABI FFI & Workspace Version Bump (`crates/sdk-ffi/`, `include/e_wallet_sdk.h`, `Cargo.toml`):**
+  - Exported `e_wallet_export_mnemonic(engine, password)` and `e_wallet_set_seed_backed_up(engine, backed_up)`, added `test_ffi_seed_vault_backup_and_reveal_lifecycle`, regenerated `include/e_wallet_sdk.h` via `cbindgen`, and bumped workspace version to `0.4.3`.
+
 ## [v0.4.2] - 2026-12-07
 
 ### Arbitrary Multi-Actor Public Transactions (`propose_pub_tx`)
