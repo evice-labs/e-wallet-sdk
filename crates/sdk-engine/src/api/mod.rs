@@ -43,6 +43,7 @@ pub struct SdkConfig {
     pub wallet_config_path: PathBuf,
     pub wallet_storage_path: PathBuf,
     pub sdk_state_path: PathBuf,
+    pub seed_vault_path: PathBuf,
     pub session_ttl: Duration,
     pub approval_timeout: Duration,
     pub lns_config: LnsConfig,
@@ -55,6 +56,7 @@ impl SdkConfig {
             wallet_config_path: data_dir.join("wallet_config.json"),
             wallet_storage_path: data_dir.join("wallet_storage.json"),
             sdk_state_path: data_dir.join("sdk_state.json"),
+            seed_vault_path: data_dir.join("seed_vault.json"),
             session_ttl: DEFAULT_SESSION_TTL,
             approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             lns_config: LnsConfig::default(),
@@ -70,6 +72,8 @@ pub struct SdkInfo {
     pub network: String,
     pub wallet_initialized: bool,
     pub wallet_locked: bool,
+    pub has_seed_vault: bool,
+    pub seed_backed_up: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -319,6 +323,18 @@ pub trait OwnerApi {
         &self,
         old_password: &str,
         new_password: &str,
+    ) -> impl std::future::Future<Output = SdkResult<()>> + Send;
+
+    /// Decrypt and return the stored BIP-39 recovery phrase after verifying `password`.
+    fn export_mnemonic(
+        &self,
+        password: &str,
+    ) -> impl std::future::Future<Output = SdkResult<zeroize::Zeroizing<String>>> + Send;
+
+    /// Persist whether the user has confirmed backing up their recovery phrase.
+    fn set_seed_backed_up(
+        &self,
+        backed_up: bool,
     ) -> impl std::future::Future<Output = SdkResult<()>> + Send;
 
     fn create_account_public(

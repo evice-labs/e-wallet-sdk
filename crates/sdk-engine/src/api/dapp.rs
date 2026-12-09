@@ -9,6 +9,8 @@ impl DAppApi for SdkEngine {
             network: "testnet-0.4".to_string(),
             wallet_initialized: true,
             wallet_locked: store.state().locked,
+            has_seed_vault: self.config.seed_vault_path.exists(),
+            seed_backed_up: store.state().seed_backed_up,
         })
     }
 
