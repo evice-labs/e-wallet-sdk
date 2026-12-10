@@ -592,7 +592,11 @@ mod tests {
         let rest_res = read_and_free_json(unsafe {
             e_wallet_restore_wallet(engine2, mnem_cstr.as_ptr(), new_pass.as_ptr())
         });
-        assert_eq!(rest_res["ok"], true, "restore_wallet failed: {:?}", rest_res);
+        assert_eq!(
+            rest_res["ok"], true,
+            "restore_wallet failed: {:?}",
+            rest_res
+        );
 
         // 4. Verify SeedVault was created and backed_up == true
         let info_restored = read_and_free_json(unsafe { e_wallet_sdk_info(engine2) });
@@ -608,7 +612,11 @@ mod tests {
 
         // Wrong current password change must be rejected
         let chg_wrong = read_and_free_json(unsafe {
-            e_wallet_change_password(engine2, old_pass.as_ptr(), CString::new("another-pass-777").unwrap().as_ptr())
+            e_wallet_change_password(
+                engine2,
+                old_pass.as_ptr(),
+                CString::new("another-pass-777").unwrap().as_ptr(),
+            )
         });
         assert_eq!(chg_wrong["ok"], false);
 
@@ -617,11 +625,9 @@ mod tests {
         // 5. Cold-start reopen again: old_pass fails, new_pass succeeds and exports restored_phrase
         let engine3 = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
         assert!(!engine3.is_null());
-        let unlock_old =
-            read_and_free_json(unsafe { e_wallet_unlock(engine3, old_pass.as_ptr()) });
+        let unlock_old = read_and_free_json(unsafe { e_wallet_unlock(engine3, old_pass.as_ptr()) });
         assert_eq!(unlock_old["ok"], false);
-        let unlock_new =
-            read_and_free_json(unsafe { e_wallet_unlock(engine3, new_pass.as_ptr()) });
+        let unlock_new = read_and_free_json(unsafe { e_wallet_unlock(engine3, new_pass.as_ptr()) });
         assert_eq!(unlock_new["ok"], true);
         let exp =
             read_and_free_json(unsafe { e_wallet_export_mnemonic(engine3, new_pass.as_ptr()) });
