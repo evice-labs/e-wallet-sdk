@@ -152,6 +152,31 @@ impl OwnerApi for SdkEngine {
     }
 
     async fn change_password(&self, old_password: &str, new_password: &str) -> SdkResult<()> {
+        {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+        {
+            let guard = self.wallet.lock().await;
+            if guard.is_none() {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+        if old_password.is_empty() {
+            return Err(SdkError::InvalidPassword);
+        }
+        if new_password.is_empty() {
+            return Err(SdkError::InvalidArgument(
+                "New password cannot be empty".into(),
+            ));
+        }
+        if old_password == new_password {
+            return Err(SdkError::InvalidArgument(
+                "New password must be different from current password".into(),
+            ));
+        }
         let storage_path = &self.config.wallet_storage_path;
         if storage_path.exists()
             && wallet::storage::Storage::from_path(storage_path, old_password).is_err()
@@ -159,11 +184,6 @@ impl OwnerApi for SdkEngine {
             return Err(SdkError::InvalidPassword);
         }
         let existing_phrase = if self.config.seed_vault_path.exists() {
-            if new_password.is_empty() {
-                return Err(SdkError::InvalidArgument(
-                    "New password cannot be empty when re-keying seed vault".into(),
-                ));
-            }
             Some(crate::vault::SeedVault::open_from_path(
                 &self.config.seed_vault_path,
                 old_password,
@@ -176,6 +196,7 @@ impl OwnerApi for SdkEngine {
         wallet
             .set_password(new_password)
             .map_err(SdkError::Internal)?;
+        wallet.store_persistent_data().map_err(SdkError::Internal)?;
         if let Some(phrase) = existing_phrase {
             crate::vault::SeedVault::seal_phrase_to_path(
                 &self.config.seed_vault_path,

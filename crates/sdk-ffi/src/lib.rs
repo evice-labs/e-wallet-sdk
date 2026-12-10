@@ -549,4 +549,92 @@ mod tests {
         unsafe { e_wallet_engine_free(engine) };
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
+
+    #[test]
+    fn test_ffi_restore_over_existing_locked_keystore_with_new_password() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "test_e_wallet_restore_locked_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let path_str = CString::new(tmp_dir.to_str().unwrap()).unwrap();
+
+        // 1. Create an initial encrypted wallet under old_pass
+        let engine1 = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
+        assert!(!engine1.is_null());
+        let old_pass = CString::new("old-vault-pass-123").unwrap();
+        let created =
+            read_and_free_json(unsafe { e_wallet_create_wallet(engine1, old_pass.as_ptr()) });
+        assert_eq!(created["ok"], true);
+        unsafe { e_wallet_engine_free(engine1) };
+
+        // Simulate a v0.4.2 legacy keystore (no seed_vault.json)
+        let _ = std::fs::remove_file(tmp_dir.join("seed_vault.json"));
+
+        // 2. Cold-start reopen in locked mode (empty password)
+        let engine2 = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
+        assert!(!engine2.is_null());
+        let info_locked = read_and_free_json(unsafe { e_wallet_sdk_info(engine2) });
+        assert_eq!(info_locked["ok"], true);
+        assert_eq!(info_locked["wallet_locked"], true);
+        assert_eq!(info_locked["has_seed_vault"], false);
+
+        // Wrong password change_password while locked must fail with WalletLocked
+        let new_pass = CString::new("brand-new-pass-999").unwrap();
+        let chg_locked = read_and_free_json(unsafe {
+            e_wallet_change_password(engine2, old_pass.as_ptr(), new_pass.as_ptr())
+        });
+        assert_eq!(chg_locked["ok"], false);
+
+        // 3. Restore from 24-word seed with a completely different new password
+        let restored_phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+        let mnem_cstr = CString::new(restored_phrase).unwrap();
+        let rest_res = read_and_free_json(unsafe {
+            e_wallet_restore_wallet(engine2, mnem_cstr.as_ptr(), new_pass.as_ptr())
+        });
+        assert_eq!(
+            rest_res["ok"], true,
+            "restore_wallet failed: {:?}",
+            rest_res
+        );
+
+        // 4. Verify SeedVault was created and backed_up == true
+        let info_restored = read_and_free_json(unsafe { e_wallet_sdk_info(engine2) });
+        assert_eq!(info_restored["wallet_locked"], false);
+        assert_eq!(info_restored["has_seed_vault"], true);
+        assert_eq!(info_restored["seed_backed_up"], true);
+
+        // Same password change must be rejected
+        let chg_same = read_and_free_json(unsafe {
+            e_wallet_change_password(engine2, new_pass.as_ptr(), new_pass.as_ptr())
+        });
+        assert_eq!(chg_same["ok"], false);
+
+        // Wrong current password change must be rejected
+        let chg_wrong = read_and_free_json(unsafe {
+            e_wallet_change_password(
+                engine2,
+                old_pass.as_ptr(),
+                CString::new("another-pass-777").unwrap().as_ptr(),
+            )
+        });
+        assert_eq!(chg_wrong["ok"], false);
+
+        unsafe { e_wallet_engine_free(engine2) };
+
+        // 5. Cold-start reopen again: old_pass fails, new_pass succeeds and exports restored_phrase
+        let engine3 = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
+        assert!(!engine3.is_null());
+        let unlock_old = read_and_free_json(unsafe { e_wallet_unlock(engine3, old_pass.as_ptr()) });
+        assert_eq!(unlock_old["ok"], false);
+        let unlock_new = read_and_free_json(unsafe { e_wallet_unlock(engine3, new_pass.as_ptr()) });
+        assert_eq!(unlock_new["ok"], true);
+        let exp =
+            read_and_free_json(unsafe { e_wallet_export_mnemonic(engine3, new_pass.as_ptr()) });
+        assert_eq!(exp["ok"], true);
+        assert_eq!(exp["mnemonic"], restored_phrase);
+
+        unsafe { e_wallet_engine_free(engine3) };
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
 }
