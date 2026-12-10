@@ -2,6 +2,15 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
+## [v0.4.4] - 2026-12-10
+
+### Vault Passphrase Rotation Hardening & Locked-Keystore Restore Coverage
+- **Passphrase Rotation Validation (`crates/sdk-engine/src/api/owner.rs`):**
+  - Updated `OwnerApi::change_password` to enforce locked-wallet checks (`SdkError::WalletLocked`) before reading disk storage, reject empty or unchanged (`old_password == new_password`) passphrases, and flush `wallet.store_persistent_data()` after `set_password` alongside atomic `seed_vault.json` re-sealing.
+- **FFI Regression Coverage & Version Bump (`crates/sdk-ffi/src/lib.rs`, `Cargo.toml`):**
+  - Added `test_ffi_restore_over_existing_locked_keystore_with_new_password` verifying recovery from a 24-word mnemonic with a different passphrase over an existing locked keystore (including legacy keystores without `seed_vault.json`) as well as locked/same/wrong-password rejections in `change_password`.
+  - Bumped workspace version in `Cargo.toml` to `0.4.4`.
+
 ## [v0.4.3] - 2026-12-09
 
 ### Encrypted Recovery Phrase Vault & Backup Status (`export_mnemonic`, `set_seed_backed_up`)
