@@ -31,7 +31,7 @@ The Evice Wallet SDK includes native on-chain smart contract artifacts, a headle
 │   ┌───────────────────┐                           ┌───────────────────┐│
 │   │ sdk-engine        │                           │ crates/           ││
 │   │ • TestimonialDec  │                           │ evidence-tool     ││
-│   │ • BuiltinVerifier │                           │ • Adoption Audit  ││
+│   │ • LezRegVerifier  │                           │ • Adoption Audit  ││
 │   └───────────────────┘                           └───────────────────┘│
 └────────────────────────────────────────────────────────────────────────┘
 ```
@@ -46,7 +46,7 @@ The Evice Wallet SDK includes native on-chain smart contract artifacts, a headle
    - Automates segment partitioning (`MAX_SEGMENT_DATA_LEN`), header initialization, and multi-network registry management.
 3. **`deployments.json`:**
    - Version-controlled JSON registry mapping active networks (`standalone` vs. `testnet`) to sequencer RPC endpoints and deployed program header account IDs.
-   - Dynamically consumed by the SDK engine's [`BuiltinVerifier`](../crates/sdk-engine/src/verifier.rs) and [`TestimonialDecoder`](../crates/sdk-engine/src/decode/testimonial.rs).
+   - Dynamically consumed by the SDK engine's [`TestimonialDecoder`](../crates/sdk-engine/src/decode/testimonial.rs). Program source verification is handled separately on-chain via [`LezRegVerifier`](../crates/sdk-engine/src/verifier.rs).
 4. **`crates/evidence-tool`:**
    - Audit utility scanning on-chain sequencer storage to verify the 150 distinct testimonial accounts required for on-chain adoption evidence.
 
@@ -220,9 +220,9 @@ The audit tool inspects:
 
 The SDK Engine is designed to seamlessly interoperate with `deployments.json`:
 
-1. **`BuiltinVerifier` ([`crates/sdk-engine/src/verifier.rs`](../crates/sdk-engine/src/verifier.rs)):**
-   - Automatically recognizes `NATIVE_TOKEN_PROGRAM_ID` and `PROGRAM_LOADER_ACCOUNT_ID`.
-   - Dynamically loads and verifies active program headers listed in `deployments.json`.
+1. **`LezRegVerifier` ([`crates/sdk-engine/src/verifier.rs`](../crates/sdk-engine/src/verifier.rs)):**
+   - Recognizes intrinsic LEZ protocol system programs (`NATIVE_TOKEN_PROGRAM_ID` and `PROGRAM_LOADER_ACCOUNT_ID`).
+   - Queries the on-chain LP-0023 `LEZ Program Registry` directly via `lezreg-sdk` over the configured sequencer (with no `deployments.json` fallback).
 2. **`TestimonialDecoder` ([`crates/sdk-engine/src/decode/testimonial.rs`](../crates/sdk-engine/src/decode/testimonial.rs)):**
    - Inspects outgoing transactions to the deployed testimonial program.
    - Automatically decodes Borsh calldata into readable `DecodedInstruction` fields in the informed consent approval modal.

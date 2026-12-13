@@ -87,8 +87,8 @@ e-wallet-sdk/
 
 #### 5. Program Source Verification (`verifier.rs`)
 
-- Integrates source-code reproducibility verification based on reproducible smart contract registry standards.
-- Displays `VerificationStatus::Verified`, `NotVerified`, or `NotChecked` alongside compiler and source repository metadata.
+- Abstracted behind `ProgramVerifier` and implemented by `LezRegVerifier` using `lezreg-sdk` (`jefdiesel/lez-program-registry`) directly against the user's configured LEZ sequencer (default Testnet 0.4 registry `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`, configurable via `program_registry_id` or `LEZ_PROGRAM_REGISTRY_ID`, with no `BuiltinVerifier` or `deployments.json` fallback).
+- Evaluates live program headers against deployer and community entries, reporting `VerificationStatus::Verified` (for intrinsic LEZ protocol system programs), `VerifiedExternal`, `Stale`, `Community`, `Unverified`, `NotChecked`, or `Unavailable`.
 
 #### 6. Clean-Room LNS Resolver (`resolve/lns.rs`)
 
@@ -148,7 +148,7 @@ e-wallet-sdk/
 
 - **zkVM Testimonial Smart Contract (`programs/testimonial-program`):** Embeds `SUBMISSION_ID` into submitter PDA records with strict invariant checks ($\le 280$ byte text, $\le 64$ byte moniker, submitter deduplication per submission ID).
 - **On-Chain Dispatcher Tool (`tools/dispatcher`, `lez-dispatcher`):** CLI tool for chunked program bytecode deployment via `ProgramLoader`, sending on-chain testimonial transactions, checking registry status, and dispatching raw instructions.
-- **Unified Deployment Registry (`deployments.json`):** Tracks deployed program header accounts across `standalone` (local) and `testnet` (public) environments, dynamically linked with `BuiltinVerifier` and `TestimonialDecoder`.
+- **Unified Deployment Registry (`deployments.json`):** Tracks deployed program header accounts across `standalone` (local) and `testnet` (public) environments, dynamically linked with `TestimonialDecoder`.
 - **Adoption Evidence Auditing (`crates/evidence-tool`):** Audits on-chain testimonial records against verification criteria (150 distinct submitters across required intervals).
 - **Comprehensive Guide:** Complete build, deploy, and dispatch instructions documented in [`docs/program-deployment.md`](docs/program-deployment.md).
 

@@ -29,7 +29,7 @@ use crate::resolve::NameResolver;
 use crate::resolve::lns::{LnsConfig, LnsResolver};
 use crate::session::{GrantKind, SessionId, SessionStore};
 use crate::store::PersistentStore;
-use crate::verifier::{BuiltinVerifier, ProgramVerifier};
+use crate::verifier::{LezRegVerifier, ProgramVerifier};
 
 const DEFAULT_SESSION_TTL: Duration = Duration::from_secs(24 * 3600);
 const DEFAULT_APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -47,6 +47,8 @@ pub struct SdkConfig {
     pub session_ttl: Duration,
     pub approval_timeout: Duration,
     pub lns_config: LnsConfig,
+    pub sequencer_url: Option<String>,
+    pub program_registry_id: Option<String>,
     pub program_verification_enabled: bool,
 }
 
@@ -60,6 +62,8 @@ impl SdkConfig {
             session_ttl: DEFAULT_SESSION_TTL,
             approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             lns_config: LnsConfig::default(),
+            sequencer_url: None,
+            program_registry_id: None,
             program_verification_enabled: true,
         }
     }
@@ -460,16 +464,25 @@ pub(crate) fn is_private_account_local(
         || kc.shared_private_account(account_id).is_some()
 }
 
+pub(super) fn build_wallet_client_with_url(
+    config_path: &std::path::Path,
+    overrides: &WalletConfigOverrides,
+) -> SdkResult<(TestnetSequencerClient, String)> {
+    let mut wallet_config =
+        WalletConfig::from_path_or_initialize_default(config_path).map_err(SdkError::Internal)?;
+    wallet_config.apply_overrides(overrides.clone());
+    let sequencer_url = wallet_config.sequencer.sequencer_addr.to_string();
+    let inner_client =
+        WalletCore::client_from_config(&wallet_config).map_err(SdkError::Internal)?;
+    Ok((TestnetSequencerClient::new(inner_client), sequencer_url))
+}
+
 pub(super) fn build_wallet_client(
     config_path: &std::path::Path,
     overrides: &WalletConfigOverrides,
 ) -> SdkResult<TestnetSequencerClient> {
-    let mut wallet_config =
-        WalletConfig::from_path_or_initialize_default(config_path).map_err(SdkError::Internal)?;
-    wallet_config.apply_overrides(overrides.clone());
-    let inner_client =
-        WalletCore::client_from_config(&wallet_config).map_err(SdkError::Internal)?;
-    Ok(TestnetSequencerClient::new(inner_client))
+    let (client, _) = build_wallet_client_with_url(config_path, overrides)?;
+    Ok(client)
 }
 
 pub(super) async fn ensure_private_sync_tip(wallet: &mut WalletCore<TestnetSequencerClient>) {
