@@ -27,6 +27,9 @@ testnet_initial_state = { git = "https://github.com/logos-blockchain/logos-execu
 bridge_core           = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "bridge_core" }
 program_loader_core   = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "program_loader_core" }
 
+# LEZ Program Registry SDK (read-only)
+lezreg-sdk = { git = "https://github.com/jefdiesel/lez-program-registry.git", rev = "7632c913961d466b71bef1b3d655d517ae5e53b8", package = "lezreg-sdk", default-features = false }
+
 # SDK internal crates
 sdk-engine          = { path = "crates/sdk-engine" }
 sdk-ffi             = { path = "crates/sdk-ffi" }
