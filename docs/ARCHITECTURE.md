@@ -250,13 +250,17 @@ Blind signing of raw byte payloads is strictly prohibited:
 
 ### 4.6 Program Source Verification (`verifier.rs`)
 
-Aligning with reproducible smart contract source verification standards, the approval pipeline checks the authenticity of target smart contracts:
+Aligning with LP-0023 on-chain smart contract verification standards, the approval pipeline queries the LEZ Program Registry directly through `ProgramVerifier` / `LezRegVerifier` (`lezreg-sdk`) with zero local allow-list or `deployments.json` fallback:
 
 - **`VerificationStatus`:**
-  - `Verified { compiler, repo }`: The on-chain bytecode corresponds reproducibly to the source repository at the audited commit.
-  - `NotVerified`: The program is unverified or unregistered.
-  - `NotChecked`: Registry connection unavailable or verification disabled.
-- **`BuiltinVerifier`:** Ships with built-in signatures for canonical testnet programs (Native Token, Wrapped Token, Bridge, Sequencer Stake) to protect users during initial bootstrapping.
+  - `Verified { source }`: Intrinsic LEZ protocol system program (`NATIVE_TOKEN_PROGRAM_ID`, `PROGRAM_LOADER_ACCOUNT_ID`).
+  - `VerifiedExternal { source, registry }`: Deployer-signed entry in `LEZ Program Registry` matches the live on-chain `ProgramHeader` image ID.
+  - `Stale { source, registry }`: Live on-chain program code changed since registration.
+  - `Community { source, registry }`: Matches a fresh third-party (community) entry rather than a deployer-signed entry.
+  - `Unverified`: Program is not registered in the on-chain registry.
+  - `NotChecked { reason }`: Verification disabled by user (`program_verification_enabled = false`).
+  - `Unavailable`: Registry lookup failed or sequencer unreachable.
+- **`LezRegVerifier`:** Queries `Registry::resolve` and `Registry::third_party` against the user's configured LEZ sequencer (defaulting to Testnet 0.4 registry `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`, overridable via `program_registry_id` or `LEZ_PROGRAM_REGISTRY_ID`).
 
 ### 4.7 Clean-Room Logos Name Service (LNS) Resolver (`resolve/lns.rs`)
 
@@ -471,7 +475,7 @@ To fulfill on-chain adoption verification, verifiable attribution, and automated
    - **`raw`**: Dispatches arbitrary program calldata and account mention arrays for low-level debugging.
 3. **`deployments.json` Dynamic Registry:**
    - Single source of truth for deployed program headers across environments (`standalone` on `http://127.0.0.1:3040` and `testnet` on `https://testnet.lez.logos.co`).
-   - Dynamically consumed by `TestimonialDecoder` and `BuiltinVerifier` in `sdk-engine`, ensuring that once a program is deployed, the wallet automatically decodes its calldata and verifies its program ID without hardcoding.
+   - Dynamically consumed by `TestimonialDecoder` in `sdk-engine`, ensuring that once the testimonial program is deployed, the wallet automatically decodes its calldata without hardcoding (while program source verification is performed on-chain via `LezRegVerifier`).
 4. **Adoption Evidence Auditing (`crates/evidence-tool`):**
    - Command-line audit utility scanning on-chain sequencer state, querying testimonial records matching `SUBMISSION_ID`, and verifying distinct submitter accounts and temporal dispersion criteria.
 
