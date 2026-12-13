@@ -10,8 +10,31 @@ impl SdkEngine {
         let store =
             PersistentStore::open(config.sdk_state_path.clone()).map_err(SdkError::Internal)?;
 
+        fn first_non_empty<'a>(
+            primary: Option<&'a str>,
+            fallback: Option<&'a str>,
+        ) -> Option<&'a str> {
+            primary
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| fallback.filter(|s| !s.trim().is_empty()))
+        }
+
         let lns_enabled = store.state().lns_enabled;
-        let verification_enabled = store.state().program_verification_enabled;
+        let verification_enabled =
+            config.program_verification_enabled && store.state().program_verification_enabled;
+        let verifier_sequencer_url = first_non_empty(
+            store.state().sequencer_url_override.as_deref(),
+            config.sequencer_url.as_deref(),
+        );
+        let verifier_registry_id = first_non_empty(
+            store.state().program_registry_id.as_deref(),
+            config.program_registry_id.as_deref(),
+        );
+        let verifier = LezRegVerifier::from_config(
+            verifier_sequencer_url,
+            verifier_registry_id,
+            verification_enabled,
+        )?;
 
         let mut lns_config = config.lns_config.clone();
         lns_config.enabled = lns_enabled;
@@ -23,7 +46,7 @@ impl SdkEngine {
             requests: RequestStore::new(),
             tx_queue: TxQueue::new(),
             decoders: DecoderRegistry::with_builtins(),
-            verifier: Box::new(BuiltinVerifier::new(verification_enabled)),
+            verifier: Box::new(verifier),
             resolver: Box::new(LnsResolver::new(lns_config)),
             store: Arc::new(Mutex::new(store)),
             approval_handler,
@@ -114,7 +137,7 @@ impl SdkEngine {
         password: &str,
         approval_handler: Arc<dyn ApprovalHandler>,
     ) -> SdkResult<Self> {
-        let config = SdkConfig::new(data_dir.clone());
+        let mut config = SdkConfig::new(data_dir.clone());
         if !data_dir.exists() {
             std::fs::create_dir_all(&data_dir).map_err(|e| SdkError::Internal(e.into()))?;
         }
@@ -125,7 +148,9 @@ impl SdkEngine {
             gas_limit: store.state().gas_limit_override,
             ..Default::default()
         };
-        let client = build_wallet_client(&config.wallet_config_path, &overrides)?;
+        let (client, sequencer_url) =
+            build_wallet_client_with_url(&config.wallet_config_path, &overrides)?;
+        config.sequencer_url = Some(sequencer_url);
 
         let mut store = store;
 

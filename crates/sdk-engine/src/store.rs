@@ -32,6 +32,8 @@ pub struct SdkPersistentState {
     pub gas_limit_override: Option<u64>,
     pub lns_registry_id: Option<String>,
     #[serde(default)]
+    pub program_registry_id: Option<String>,
+    #[serde(default)]
     pub account_labels: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub token_holdings: Vec<TokenHoldingEntry>,
@@ -170,6 +172,7 @@ mod tests {
             sequencer_url_override: Some("http://test:1234".into()),
             gas_limit_override: None,
             lns_registry_id: None,
+            program_registry_id: None,
             account_labels: std::collections::HashMap::new(),
             token_holdings: Vec::new(),
             seed_backed_up: false,
