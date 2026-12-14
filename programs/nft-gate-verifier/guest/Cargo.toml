@@ -1,0 +1,25 @@
+[package]
+name = "nft-gate-verifier-guest"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[profile.release]
+debug = 0
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+[[bin]]
+name = "nft-gate-verifier"
+path = "src/bin/nft_gate_verifier.rs"
+
+[dependencies]
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+nft-gate-verifier = { path = ".." }
+risc0-zkvm = { version = "=3.1.0", default-features = false }
+
+[patch.crates-io]
+curve25519-dalek = { git = "https://github.com/risc0/curve25519-dalek", rev = "385adda1fa3b66d9aaa8b8fcc99ddc324d33ba32" }
+crypto-bigint = { git = "https://github.com/risc0/RustCrypto-crypto-bigint", rev = "3ab63a6f1048833f7047d5a50532e4a4cc789384" }

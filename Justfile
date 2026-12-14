@@ -88,6 +88,10 @@ dev-native-start:
 build-program:
     RUSTFLAGS='--cfg getrandom_backend="custom"' cargo +risc0 build --release --manifest-path programs/testimonial-program/Cargo.toml --target riscv32im-risc0-zkvm-elf
 
+# Build the NFT Gate Verifier guest ELF for target riscv32im-risc0-zkvm-elf
+build-nft-gate:
+    cd programs/nft-gate-verifier/guest && cargo +risc0 build --release
+
 # Check current deployment registry status
 status:
     cargo run -p lez-dispatcher -- status

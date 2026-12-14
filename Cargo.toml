@@ -6,7 +6,9 @@ members = [
     "crates/cli",
     "crates/evidence-tool",
     "crates/nft-membership/verifier",
+    "crates/nft-membership/prover",
     "programs/testimonial-program",
+    "programs/nft-gate-verifier",
     "tools/dispatcher",
     "integration-tests",
 ]
@@ -32,13 +34,15 @@ program_loader_core   = { git = "https://github.com/logos-blockchain/logos-execu
 nft_core              = { git = "https://github.com/logos-blockchain/lez-programs.git", rev = "06c539b599dccde382947aaa22b3ae21274283b4", package = "nft_core" }
 
 # LEZ Program Registry SDK (read-only)
-lezreg-sdk = { git = "https://github.com/jefdiesel/lez-program-registry.git", rev = "7632c913961d466b71bef1b3d655d517ae5e53b8", package = "lezreg-sdk", default-features = false }
+lezreg-sdk            = { git = "https://github.com/jefdiesel/lez-program-registry.git", rev = "7632c913961d466b71bef1b3d655d517ae5e53b8", package = "lezreg-sdk", default-features = false }
 
 # SDK internal crates
 sdk-engine              = { path = "crates/sdk-engine" }
 sdk-ffi                 = { path = "crates/sdk-ffi" }
 testimonial-program     = { path = "programs/testimonial-program" }
 nft-membership-verifier = { path = "crates/nft-membership/verifier" }
+nft-membership-prover   = { path = "crates/nft-membership/prover" }
+nft-gate-verifier       = { path = "programs/nft-gate-verifier" }
 
 # Third-party crates
 anyhow          = "1.0.98"

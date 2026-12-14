@@ -1,0 +1,26 @@
+[package]
+name = "nft-membership-prover"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Client-side prover and benchmark suite for private NFT collection membership proofs"
+
+[dependencies]
+nft-membership-verifier = { path = "../verifier", features = ["std"] }
+
+borsh.workspace = true
+curve25519-dalek.workspace = true
+rand.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+# Optional / binary benchmark dependencies against LEZ v0.4.1 & RISC0 executor
+lee_core = { workspace = true, features = ["host"] }
+nft-gate-verifier.workspace = true
+
+risc0-binfmt.workspace = true
+risc0-zkos-v1compat.workspace = true
+risc0-zkvm = { workspace = true, default-features = false, features = ["std", "client"] }
+hex.workspace = true
