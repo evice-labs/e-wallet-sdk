@@ -9,3 +9,5 @@ Cargo.lock
 dev-env/.sequencer_home/
 dev-env/.dev_wallet/
 *.log
+
+programs/*/guest/target/
