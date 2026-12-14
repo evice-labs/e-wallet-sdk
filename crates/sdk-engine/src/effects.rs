@@ -106,6 +106,65 @@ impl EffectSimulator {
         }
     }
 
+    /// Simulate effects for an NFT transfer (`nft_core::Message::Transfer`).
+    pub fn nft_transfer(
+        from_account: AccountId,
+        to_account: AccountId,
+        nft_program_id: AccountId,
+        definition_id: AccountId,
+        holding_kind: &str,
+        gas_limit: u64,
+    ) -> TransactionSummary {
+        let mut state_changes: BTreeMap<AccountId, Vec<String>> = BTreeMap::new();
+        state_changes.insert(
+            from_account,
+            vec![format!(
+                "NFT debit ({}, collection {}, program {})",
+                holding_kind, definition_id, nft_program_id
+            )],
+        );
+        state_changes.insert(
+            to_account,
+            vec![format!(
+                "NFT credit ({}, collection {}, program {})",
+                holding_kind, definition_id, nft_program_id
+            )],
+        );
+        TransactionSummary {
+            source: EffectSource::Decoded,
+            balance_diffs: vec![],
+            state_changes,
+            estimated_fee: None,
+            gas_limit,
+            warnings: vec![],
+        }
+    }
+
+    /// Simulate effects for initializing an NFT holding (`nft_core::Message::InitializeHolding`).
+    pub fn nft_initialize_holding(
+        account: AccountId,
+        nft_program_id: AccountId,
+        definition_id: AccountId,
+        gas_limit: u64,
+    ) -> TransactionSummary {
+        let mut state_changes: BTreeMap<AccountId, Vec<String>> = BTreeMap::new();
+        state_changes.insert(
+            account,
+            vec![format!(
+                "Initialize empty NFT holding for collection {} (program {})",
+                definition_id, nft_program_id
+            )],
+        );
+        TransactionSummary {
+            source: EffectSource::Decoded,
+            balance_diffs: vec![],
+            state_changes,
+            estimated_fee: None,
+            gas_limit,
+            warnings: vec![],
+        }
+    }
+
     /// Fallback for generic calls where no decoder matched.
     pub fn unavailable(gas_limit: u64) -> TransactionSummary {
         TransactionSummary {

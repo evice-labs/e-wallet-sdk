@@ -157,50 +157,12 @@ impl DAppApi for SdkEngine {
             ));
         }
 
-        let foreign_recipient = parse_foreign_recipient(&to)?;
-        let to_trimmed = to.trim();
-        let is_to_explicit_private = to_trimmed.to_lowercase().starts_with("private/");
-        let is_to_explicit_public = to_trimmed.to_lowercase().starts_with("public/");
-
-        let to_account = match &foreign_recipient {
-            Some(parsed) => parsed.account_id(),
-            None => self.resolve_destination(&to).await?,
-        };
-
-        let (is_from_private, is_to_private) = {
-            let guard = self.wallet.lock().await;
-            let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
-            let kc = wallet.storage().key_chain();
-            let from_priv = match from_privacy {
-                Some(AccountPrivacy::Private) => true,
-                Some(AccountPrivacy::Public) => false,
-                None => is_private_account_local(kc, from),
-            };
-            let to_priv = if let Some(parsed) = &foreign_recipient {
-                parsed.is_private()
-            } else if is_to_explicit_private {
-                true
-            } else if is_to_explicit_public {
-                false
-            } else {
-                is_private_account_local(kc, to_account)
-            };
-
-            if to_priv && foreign_recipient.is_none() && !is_private_account_local(kc, to_account) {
-                return Err(SdkError::InvalidArgument(
-                    "External private recipient requires private receive keys (npk:vpk); bare AccountId only works for private accounts owned by this wallet."
-                        .into(),
-                ));
-            }
-            (from_priv, to_priv)
-        };
-
-        if from == to_account && is_from_private == is_to_private {
-            return Err(SdkError::InvalidArgument(format!(
-                "Cannot transfer to the same account: {}",
-                from
-            )));
-        }
+        let TransferRoute {
+            to_account,
+            foreign_recipient,
+            is_from_private,
+            is_to_private,
+        } = self.resolve_transfer_route(from, &to, from_privacy).await?;
 
         let request = PendingRequest::new(
             session_id.clone(),
@@ -282,37 +244,12 @@ impl DAppApi for SdkEngine {
                         wallet::AccountIdentity::Public(from)
                     };
 
-                    let recipient = match foreign_recipient {
-                        Some(ParsedForeignRecipient::PublicForeign {
-                            account_id,
-                            initial_key,
-                        }) => wallet::AccountIdentity::PublicForeign {
-                            account_id,
-                            initial_key,
-                        },
-                        Some(ParsedForeignRecipient::PrivateForeign {
-                            account_id,
-                            npk,
-                            vpk,
-                        }) => {
-                            if is_private_account_local(w.storage().key_chain(), account_id) {
-                                wallet::AccountIdentity::PrivateOwned(account_id)
-                            } else {
-                                wallet::AccountIdentity::PrivateForeign {
-                                    npk,
-                                    vpk,
-                                    kind: lee_core::PrivateAccountKind::Regular,
-                                }
-                            }
-                        }
-                        None => {
-                            if is_to_private {
-                                wallet::AccountIdentity::PrivateOwned(to_account)
-                            } else {
-                                wallet::AccountIdentity::PublicNoSign(to_account)
-                            }
-                        }
-                    };
+                    let recipient = resolve_recipient_identity(
+                        w.storage().key_chain(),
+                        to_account,
+                        is_to_private,
+                        foreign_recipient,
+                    );
 
                     let pre_nonce = if !is_from_private {
                         w.get_accounts_nonces(&[from])
@@ -1072,6 +1009,397 @@ impl DAppApi for SdkEngine {
                         Ok(tx_hash) => {
                             if let Some((acc, tx_nonce)) = pre_nonce {
                                 submitted_tx_nonces.insert(hex::encode(tx_hash), (acc, tx_nonce));
+                            }
+                            requests
+                                .set_status(&rid, RequestStatus::Submitted { tx_hash })
+                                .await;
+                        }
+                        Err(e) => {
+                            requests
+                                .set_status(
+                                    &rid,
+                                    RequestStatus::Failed {
+                                        reason: format!("{:?}", e),
+                                    },
+                                )
+                                .await;
+                        }
+                    }
+                }
+                ApprovalDecision::Reject => {
+                    requests.set_status(&rid, RequestStatus::Rejected).await;
+                }
+            }
+        });
+
+        Ok(request_id)
+    }
+
+    async fn propose_nft_transfer(
+        &self,
+        session_id: &SessionId,
+        from_account: AccountId,
+        to: String,
+        nft_program_id: Option<AccountId>,
+        definition_id: Option<AccountId>,
+        from_privacy: Option<AccountPrivacy>,
+    ) -> SdkResult<RequestId> {
+        self.require_grant(session_id, &from_account, GrantKind::Propose)
+            .await?;
+
+        let prog_id = nft_program_id.unwrap_or_else(default_nft_program_id);
+        let TransferRoute {
+            to_account,
+            foreign_recipient,
+            is_from_private,
+            is_to_private,
+        } = self
+            .resolve_transfer_route(from_account, &to, from_privacy)
+            .await?;
+
+        let (private_raw_bytes, client) = {
+            let guard = self.wallet.lock().await;
+            let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
+            let priv_bytes = if is_from_private {
+                wallet
+                    .private_account_state(from_account)
+                    .and_then(|acc| acc.data.actor_states.get(&prog_id))
+                    .map(|s| s.as_ref().to_vec())
+            } else {
+                None
+            };
+            (priv_bytes, wallet.client().clone())
+        };
+
+        // Validate ownership and collection before creating the approval prompt.
+        let sender_raw_bytes = if is_from_private {
+            private_raw_bytes.unwrap_or_default()
+        } else {
+            <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account_view(
+                &client,
+                lee::Actor::new(from_account, prog_id),
+            )
+            .await
+            .map_err(|e| SdkError::Internal(anyhow::anyhow!("Sequencer error: {:?}", e)))?
+            .and_then(|acc| {
+                acc.data
+                    .actor_states
+                    .get(&prog_id)
+                    .map(|s| s.as_ref().to_vec())
+            })
+            .unwrap_or_default()
+        };
+
+        let parsed_state = decode_nft_state(&sender_raw_bytes)?;
+        let (resolved_def_id, kind) =
+            validate_transferable_holding(parsed_state.as_ref(), definition_id)?;
+        let holding_kind_str = match kind {
+            crate::nft::NftHoldingKind::Master { print_balance } => {
+                format!("Master (print_balance={})", print_balance)
+            }
+            crate::nft::NftHoldingKind::Copy { .. } => "Printed Copy".to_string(),
+        };
+
+        let request = PendingRequest::new(
+            session_id.clone(),
+            RequestKind::NftTransfer {
+                from_account,
+                to_account,
+                nft_program_id: prog_id,
+                definition_id: resolved_def_id,
+                holding_kind: holding_kind_str.clone(),
+            },
+        );
+        let request_id = request.id.clone();
+
+        let current_gas_limit = self.get_gas_limit().await;
+        let summary = ApprovalPrompt::auto_summary(&request);
+        let effects = EffectSimulator::nft_transfer(
+            from_account,
+            to_account,
+            prog_id,
+            resolved_def_id,
+            &holding_kind_str,
+            current_gas_limit,
+        );
+        let verification = self.verifier.verify(&prog_id).await;
+
+        let mut warnings = effects.warnings;
+        if matches!(kind, crate::nft::NftHoldingKind::Master { .. }) {
+            warnings.push(
+                "Transfers the NFT Master holding and all remaining print rights to the recipient"
+                    .to_string(),
+            );
+        }
+
+        let prompt = ApprovalPrompt {
+            request: request.clone(),
+            summary,
+            dapp_identity: self
+                .sessions
+                .get(session_id)
+                .await
+                .map(|s| s.caller_identity.clone())
+                .unwrap_or_else(|| "unknown".into()),
+            effects: Some(format!(
+                "Single NFT transfer ({}, collection {}, recipient {})",
+                holding_kind_str, resolved_def_id, to_account
+            )),
+            verification_status: Some(verification.to_string()),
+            warnings,
+        };
+
+        self.requests.insert(request).await;
+        self.tx_queue
+            .enqueue(crate::queue::QueueEntry {
+                request_id: request_id.clone(),
+                priority: 0,
+            })
+            .await;
+
+        let handler = self.approval_handler.clone();
+        let requests = self.requests.clone();
+        let wallet = self.wallet.clone();
+        let submitted_tx_nonces = self.submitted_tx_nonces.clone();
+        let rid = request_id.clone();
+        let timeout = self.config.approval_timeout;
+        let is_foreign_private = is_to_private
+            && matches!(
+                foreign_recipient,
+                Some(ParsedForeignRecipient::PrivateForeign { .. })
+            );
+
+        tokio::spawn(async move {
+            let decision = handler.request_approval(prompt, timeout).await;
+            match decision {
+                ApprovalDecision::Approve => {
+                    requests.set_status(&rid, RequestStatus::Approved).await;
+                    let mut guard = wallet.lock().await;
+                    let Some(w) = guard.as_mut() else {
+                        requests
+                            .set_status(
+                                &rid,
+                                RequestStatus::Failed {
+                                    reason: "Wallet is locked".into(),
+                                },
+                            )
+                            .await;
+                        return;
+                    };
+
+                    ensure_private_sync_tip(w).await;
+                    if let Ok(tip) = w.get_last_block_id().await {
+                        let last_synced = w.storage().last_synced_block();
+                        if tip > last_synced && tip.saturating_sub(last_synced) <= 64 {
+                            let _ = w.sync_to_latest_block().await;
+                        }
+                    }
+
+                    let sender = if is_from_private {
+                        wallet::AccountIdentity::PrivateOwned(from_account)
+                    } else {
+                        wallet::AccountIdentity::Public(from_account)
+                    };
+                    let recipient = resolve_recipient_identity(
+                        w.storage().key_chain(),
+                        to_account,
+                        is_to_private,
+                        foreign_recipient,
+                    );
+
+                    let pre_nonce = if !is_from_private {
+                        w.get_accounts_nonces(&[from_account])
+                            .await
+                            .ok()
+                            .and_then(|v| v.into_iter().next())
+                    } else {
+                        None
+                    };
+
+                    let deferred_private = is_from_private && is_to_private && is_foreign_private;
+                    match execute_nft_transfer(
+                        w,
+                        sender,
+                        recipient,
+                        prog_id,
+                        Some(resolved_def_id),
+                        deferred_private,
+                    )
+                    .await
+                    {
+                        Ok((tx_hash, _secrets)) => {
+                            if let Some(tx_nonce) = pre_nonce {
+                                submitted_tx_nonces
+                                    .insert(hex::encode(tx_hash), (from_account, tx_nonce));
+                            }
+                            if let Err(e) = finish_and_sync_transaction(w, tx_hash).await {
+                                log::warn!(
+                                    "finish_and_sync_transaction warning for NFT tx {}: {:?}",
+                                    tx_hash,
+                                    e
+                                );
+                                let _ = w.sync_to_latest_block().await;
+                            }
+                            requests
+                                .set_status(&rid, RequestStatus::Submitted { tx_hash })
+                                .await;
+                        }
+                        Err(e) => {
+                            requests
+                                .set_status(
+                                    &rid,
+                                    RequestStatus::Failed {
+                                        reason: format!("{:?}", e),
+                                    },
+                                )
+                                .await;
+                        }
+                    }
+                }
+                ApprovalDecision::Reject => {
+                    requests.set_status(&rid, RequestStatus::Rejected).await;
+                }
+            }
+        });
+
+        Ok(request_id)
+    }
+
+    async fn propose_nft_initialize_holding(
+        &self,
+        session_id: &SessionId,
+        account: AccountId,
+        definition_id: AccountId,
+        nft_program_id: Option<AccountId>,
+        account_privacy: Option<AccountPrivacy>,
+    ) -> SdkResult<RequestId> {
+        self.require_grant(session_id, &account, GrantKind::Propose)
+            .await?;
+
+        if account == definition_id {
+            return Err(SdkError::InvalidArgument(
+                "NFT holding account and definition account cannot be identical".into(),
+            ));
+        }
+
+        let prog_id = nft_program_id.unwrap_or_else(default_nft_program_id);
+        let is_private = {
+            let guard = self.wallet.lock().await;
+            let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
+            let kc = wallet.storage().key_chain();
+            match account_privacy {
+                Some(AccountPrivacy::Private) => true,
+                Some(AccountPrivacy::Public) => false,
+                None => is_private_account_local(kc, account),
+            }
+        };
+
+        let request = PendingRequest::new(
+            session_id.clone(),
+            RequestKind::NftInitializeHolding {
+                account,
+                nft_program_id: prog_id,
+                definition_id,
+            },
+        );
+        let request_id = request.id.clone();
+
+        let current_gas_limit = self.get_gas_limit().await;
+        let summary = ApprovalPrompt::auto_summary(&request);
+        let effects = EffectSimulator::nft_initialize_holding(
+            account,
+            prog_id,
+            definition_id,
+            current_gas_limit,
+        );
+        let verification = self.verifier.verify(&prog_id).await;
+
+        let prompt = ApprovalPrompt {
+            request: request.clone(),
+            summary,
+            dapp_identity: self
+                .sessions
+                .get(session_id)
+                .await
+                .map(|s| s.caller_identity.clone())
+                .unwrap_or_else(|| "unknown".into()),
+            effects: Some(format!(
+                "Initialize NFT holding on {} for collection {}",
+                account, definition_id
+            )),
+            verification_status: Some(verification.to_string()),
+            warnings: effects.warnings,
+        };
+
+        self.requests.insert(request).await;
+        self.tx_queue
+            .enqueue(crate::queue::QueueEntry {
+                request_id: request_id.clone(),
+                priority: 0,
+            })
+            .await;
+
+        let handler = self.approval_handler.clone();
+        let requests = self.requests.clone();
+        let wallet = self.wallet.clone();
+        let submitted_tx_nonces = self.submitted_tx_nonces.clone();
+        let rid = request_id.clone();
+        let timeout = self.config.approval_timeout;
+
+        tokio::spawn(async move {
+            let decision = handler.request_approval(prompt, timeout).await;
+            match decision {
+                ApprovalDecision::Approve => {
+                    requests.set_status(&rid, RequestStatus::Approved).await;
+                    let mut guard = wallet.lock().await;
+                    let Some(w) = guard.as_mut() else {
+                        requests
+                            .set_status(
+                                &rid,
+                                RequestStatus::Failed {
+                                    reason: "Wallet is locked".into(),
+                                },
+                            )
+                            .await;
+                        return;
+                    };
+
+                    ensure_private_sync_tip(w).await;
+                    if let Ok(tip) = w.get_last_block_id().await {
+                        let last_synced = w.storage().last_synced_block();
+                        if tip > last_synced && tip.saturating_sub(last_synced) <= 64 {
+                            let _ = w.sync_to_latest_block().await;
+                        }
+                    }
+
+                    let holder = if is_private {
+                        wallet::AccountIdentity::PrivateOwned(account)
+                    } else {
+                        wallet::AccountIdentity::Public(account)
+                    };
+
+                    let pre_nonce = if !is_private {
+                        w.get_accounts_nonces(&[account])
+                            .await
+                            .ok()
+                            .and_then(|v| v.into_iter().next())
+                    } else {
+                        None
+                    };
+
+                    match execute_nft_initialize_holding(w, holder, definition_id, prog_id).await {
+                        Ok((tx_hash, _secrets)) => {
+                            if let Some(tx_nonce) = pre_nonce {
+                                submitted_tx_nonces
+                                    .insert(hex::encode(tx_hash), (account, tx_nonce));
+                            }
+                            if let Err(e) = finish_and_sync_transaction(w, tx_hash).await {
+                                log::warn!(
+                                    "finish_and_sync_transaction warning for NFT init tx {}: {:?}",
+                                    tx_hash,
+                                    e
+                                );
+                                let _ = w.sync_to_latest_block().await;
                             }
                             requests
                                 .set_status(&rid, RequestStatus::Submitted { tx_hash })

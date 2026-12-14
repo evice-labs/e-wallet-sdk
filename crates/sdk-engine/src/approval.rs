@@ -56,6 +56,28 @@ impl ApprovalPrompt {
                     hex::encode(to_holding.to_bytes()),
                 )
             }
+            RequestKind::NftTransfer {
+                from_account,
+                to_account,
+                definition_id,
+                holding_kind,
+                ..
+            } => {
+                format!(
+                    "Transfer single NFT ({}) from collection {} ({} -> {})",
+                    holding_kind, definition_id, from_account, to_account,
+                )
+            }
+            RequestKind::NftInitializeHolding {
+                account,
+                definition_id,
+                ..
+            } => {
+                format!(
+                    "Initialize NFT holding on {} for collection {}",
+                    account, definition_id,
+                )
+            }
             RequestKind::GenericCall { description, .. } => description
                 .clone()
                 .unwrap_or_else(|| "Generic program call".to_string()),

@@ -8,6 +8,7 @@ use lee::AccountId;
 
 pub mod ata;
 pub mod native;
+pub mod nft;
 pub mod testimonial;
 pub mod token;
 
@@ -40,6 +41,7 @@ impl DecoderRegistry {
         Self {
             decoders: vec![
                 Box::new(native::NativeDecoder),
+                Box::new(nft::NftDecoder),
                 Box::new(token::TokenDecoder),
                 Box::new(ata::AtaDecoder),
                 Box::new(testimonial::TestimonialDecoder::new()),

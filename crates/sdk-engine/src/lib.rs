@@ -10,6 +10,7 @@ pub mod decode;
 pub mod effects;
 pub mod error;
 pub mod identity;
+pub mod nft;
 pub mod pow;
 pub mod queue;
 pub mod request;
@@ -29,6 +30,10 @@ pub use client::prover_daemon::{
 pub use error::SdkError;
 pub use identity::{
     AttestationPayload, IdentityCommitment, IdentitySecret, RegistrationPayload, ScopedNullifier,
+};
+pub use nft::{
+    DEFAULT_NFT_PROGRAM_ID, NftCollectionView, NftHoldingKind, NftItemView, NftMetadataStandard,
+    NftMetadataStatus, NftMetadataView, PendingNftCreditView, default_nft_program_id,
 };
 pub use pow::{BridgeDepositStatusView, ChannelDepositResult, PowBridgeManager, PowStatusView};
 pub use request::{PendingRequest, PubTxIdentity, PubTxMention, RequestId, RequestStatus};

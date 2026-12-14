@@ -451,4 +451,70 @@ impl SdkEngine {
     pub fn evict_lns_name(&self, name: &str) {
         self.resolver.evict(name);
     }
+
+    pub(super) async fn resolve_transfer_route(
+        &self,
+        from: AccountId,
+        to: &str,
+        from_privacy: Option<AccountPrivacy>,
+    ) -> SdkResult<TransferRoute> {
+        let foreign_recipient = parse_foreign_recipient(to)?;
+        let to_trimmed = to.trim();
+        let is_to_explicit_private = to_trimmed.to_lowercase().starts_with("private/");
+        let is_to_explicit_public = to_trimmed.to_lowercase().starts_with("public/");
+
+        let to_account = match &foreign_recipient {
+            Some(parsed) => parsed.account_id(),
+            None => self.resolve_destination(to).await?,
+        };
+
+        let (is_from_private, is_to_private) = {
+            let guard = self.wallet.lock().await;
+            let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
+            let kc = wallet.storage().key_chain();
+            let from_priv = match from_privacy {
+                Some(AccountPrivacy::Private) => true,
+                Some(AccountPrivacy::Public) => false,
+                None => is_private_account_local(kc, from),
+            };
+            let to_priv = if let Some(parsed) = &foreign_recipient {
+                parsed.is_private()
+            } else if is_to_explicit_private {
+                true
+            } else if is_to_explicit_public {
+                false
+            } else {
+                is_private_account_local(kc, to_account)
+            };
+
+            if to_priv && foreign_recipient.is_none() && !is_private_account_local(kc, to_account) {
+                return Err(SdkError::InvalidArgument(
+                    "External private recipient requires private receive keys (npk:vpk); bare AccountId only works for private accounts owned by this wallet."
+                        .into(),
+                ));
+            }
+            (from_priv, to_priv)
+        };
+
+        if from == to_account && is_from_private == is_to_private {
+            return Err(SdkError::InvalidArgument(format!(
+                "Cannot transfer to the same account: {}",
+                from
+            )));
+        }
+
+        Ok(TransferRoute {
+            to_account,
+            foreign_recipient,
+            is_from_private,
+            is_to_private,
+        })
+    }
+}
+
+pub(super) struct TransferRoute {
+    pub to_account: AccountId,
+    pub foreign_recipient: Option<ParsedForeignRecipient>,
+    pub is_from_private: bool,
+    pub is_to_private: bool,
 }

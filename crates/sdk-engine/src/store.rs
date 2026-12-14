@@ -38,6 +38,8 @@ pub struct SdkPersistentState {
     #[serde(default)]
     pub token_holdings: Vec<TokenHoldingEntry>,
     #[serde(default)]
+    pub nft_program_ids: Vec<String>,
+    #[serde(default)]
     pub seed_backed_up: bool,
 }
 
@@ -175,6 +177,7 @@ mod tests {
             program_registry_id: None,
             account_labels: std::collections::HashMap::new(),
             token_holdings: Vec::new(),
+            nft_program_ids: Vec::new(),
             seed_backed_up: false,
         };
         let data = serde_json::to_vec_pretty(&state).unwrap();
