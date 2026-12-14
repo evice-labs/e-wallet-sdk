@@ -1,7 +1,7 @@
 ## Evice Wallet SDK — API Reference Manual
 
-> **Version:** v0.4.0  
-> **Target Audience:** dApp Developers, Core Module (`wallet-provider`) Integrators, and Native Client Engineers.
+> **Target Audience:** dApp Developers, Core Module (`e_wallet_core`) Integrators, and Native Client Engineers.
+> For NFT Wallet & Private Collection Membership Proof APIs, see [docs/nft-wallet/README.md](nft-wallet/README.md).
 
 ## 1. Architectural Overview & API Surfaces
 

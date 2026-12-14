@@ -14,48 +14,13 @@ The Evice Wallet SDK is engineered around five fundamental architectural tenets:
 4. **Crash-Safe Atomic Durability:** Local state storage employs atomic write-then-rename primitives and directory fsyncs, backed by snapshot redundancy, guaranteeing zero state corruption during sudden application termination or power loss.
 5. **No Mandatory External Services:** All core operations execute purely client-side or communicate directly with the user's designated LEZ sequencer node. No analytics, tracking telemetry, or third-party cloud intermediaries are utilized.
 
-## 2. Workspace & Crate Decomposition
-
-The workspace is structured into specialized, loosely coupled crates under `crates/`, with root-level container and task automation:
-
-```
-e-wallet-sdk/
-├── Cargo.toml                  # Workspace root manifest and unified dependency pins
-├── SUBMISSION_ID               # Unique submission identifier for on-chain attribution
-├── README.md                   # Quickstart, installation, and build documentation
-├── Dockerfile                  # Multi-stage container build for standalone LEZ sequencer
-├── docker-compose.yml          # Container orchestration runner for local dev-env
-├── Justfile                    # Declarative workspace & dev-env task automation runner
-├── crates/
-│   ├── sdk-engine/             # Core headless wallet engine (pure Rust)
-│   ├── sdk-ffi/                # C-ABI export layer for Basecamp Qt integration
-│   ├── cli/                    # Headless CLI binary (`evice-wallet`)
-│   └── evidence-tool/          # On-chain testimonial adoption audit utility
-├── programs/
-│   └── testimonial-program/    # On-chain testimonial smart contract (RISC-V zkVM guest)
-├── tools/
-│   └── dispatcher/             # Program deployment and on-chain dispatch CLI (`lez-dispatcher`)
-├── deployments.json            # On-chain program deployment registry (testnet 0.4 & dev-env)
-├── dev-env/                    # Standalone sequencer configuration and genesis fixtures
-│   ├── genesis_accounts.json   # Pre-funded Alice, Bob, and shielded circuit accounts
-│   ├── sequencer_config.json   # Standalone genesis parameters and mock channel config
-│   ├── wallet_config.json      # SDK & CLI RPC connection settings (http://127.0.0.1:3040)
-│   └── README.md               # Standalone development environment guide
-├── integration-tests/          # End-to-end integration test suites
-├── docs/                       # Specifications, architecture, and documentation
-│   ├── ARCHITECTURE.md         # This comprehensive architecture document
-│   ├── sdk-api-reference.md    # Complete SDK API reference & JSON wire format
-│   └── program-deployment.md   # Smart contract compilation, deployment & dispatcher guide
-└── .github/workflows/          # Continuous Integration for Linux and macOS runners
-```
-
-### Component Responsibility Matrix
+## 2. Component Responsibility Matrix
 
 | Component                 | Responsibility                                                                                                                                                                                                                                                              | Public Interface                                                                                                                                                                                  | Key Dependencies                                                       |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| **`sdk-engine`**          | Central orchestrator, session/grant store, transaction pipeline, decoders, effect simulations, LNS resolver, identity accountability (HKDF, BIP-340 Schnorr, Two-Tier SSS), EmPoWer PoW mining & L1-to-LEZ channel bridge (`pow.rs`), atomic persistence, and token facade. | `DAppApi`, `OwnerApi`, `SdkEngine`, `PowBridgeManager`, `ApprovalHandler`                                                                                                                         | `wallet`, `lee`, `common`, `tokio`, `argon2`, `sha2`, `k256`, `sharks` |
-| **`sdk-ffi`**             | Exposes C-ABI (`extern "C"`) functions with opaque handles, JSON serialization, and non-blocking approval callback bridge for Logos Basecamp desktop plugins (`wallet-provider`).                                                                                           | `e_wallet_engine_new()`, `e_wallet_engine_free()`, `e_wallet_set_approval_callback()`, `OwnerApi`, `DAppApi`, Identity Accountability, EmPoWer PoW & Channel Bridge, and `include/e_wallet_sdk.h` | `sdk-engine`, `serde_json`, `cbindgen`, `dashmap`, `tokio`             |
-| **`cli`**                 | Interactive command-line binary (`evice-wallet`) for headless operations, scripting, local testing, and offline address resolution.                                                                                                                                         | Command-line interface via `clap`                                                                                                                                                                 | `sdk-engine`, `tokio`, `clap`, `env_logger`                            |
+| **`sdk-engine`**          | Central orchestrator, session/grant store, transaction pipeline, decoders, effect simulations, LNS resolver, identity accountability (HKDF, BIP-340 Schnorr, Two-Tier SSS), EmPoWer PoW mining & L1-to-LEZ channel bridge (`pow.rs`), native `nft_core` NFT management (`nft/`), atomic persistence, and token facade. | `DAppApi`, `OwnerApi`, `SdkEngine`, `PowBridgeManager`, `ApprovalHandler`                                                                                                                         | `wallet`, `lee`, `common`, `nft_core`, `tokio`, `argon2`, `sha2`, `k256`, `sharks` |
+| **`sdk-ffi`**             | Exposes C-ABI (`extern "C"`) functions with opaque handles, JSON serialization, and non-blocking approval callback bridge for Logos Basecamp desktop plugins (`e_wallet_core`).                                                                                           | `e_wallet_engine_new()`, `e_wallet_engine_free()`, `e_wallet_set_approval_callback()`, `OwnerApi`, `DAppApi`, Identity Accountability, EmPoWer PoW & Channel Bridge, NFT Wallet, and `include/e_wallet_sdk.h` | `sdk-engine`, `serde_json`, `cbindgen`, `dashmap`, `tokio`             |
+| **`cli`**                 | Interactive command-line binary (`evice-wallet`) for headless operations, scripting, local testing, NFT holdings/transfers, and offline address resolution.                                                                                                                 | Command-line interface via `clap`                                                                                                                                                                 | `sdk-engine`, `tokio`, `clap`, `env_logger`                            |
 | **`testimonial-program`** | On-chain RISC-V zkVM smart contract storing testimonials and binding `SUBMISSION_ID` to submitter PDA records.                                                                                                                                                              | Program header ID, instruction calldata ABI                                                                                                                                                       | `lee`, `lee_core`, `common`, `serde`, `borsh`                          |
 | **`tools/dispatcher`**    | Headless CLI tool (`lez-dispatcher`) for uploading program bytecode via `ProgramLoader`, sending on-chain transactions, and syncing `deployments.json`.                                                                                                                     | Command-line interface via `clap`                                                                                                                                                                 | `wallet`, `program_loader_core`, `testimonial-program`, `serde_json`   |
 | **`evidence-tool`**       | Scans on-chain testimonial records from sequencer, filtering by `submission_id` to verify distinct accounts and temporal dispersion.                                                                                                                                        | Command-line audit utility                                                                                                                                                                        | `wallet`, `common`, `clap`, `tokio`                                    |
@@ -241,6 +206,7 @@ Blind signing of raw byte payloads is strictly prohibited:
 - **`DecoderRegistry`:** A modular calldata dispatcher inspecting program IDs and decoding raw byte sequences into structured `DecodedInstruction` records:
   - `NativeDecoder`: Decodes native token transfers (source, destination, amount).
   - `TokenDecoder`: Decodes fungible token program operations (definition creation, minting, burning, transfer).
+  - `NftDecoder`: Decodes `nft_core` non-fungible program messages (`NewDefinition`, `InitializeHolding`, `Transfer`, `PrintNft`, `Burn`, `ReadState`).
   - `AtaDecoder`: Decodes Associated Token Account creation and initialization.
   - `TestimonialDecoder`: Decodes testimonial program submissions (`submission_id`, user moniker, testimonial text).
 - **`EffectSimulator`:** Prior to presenting the approval modal, the simulator projects transaction consequences, producing:
@@ -250,7 +216,7 @@ Blind signing of raw byte payloads is strictly prohibited:
 
 ### 4.6 Program Source Verification (`verifier.rs`)
 
-Aligning with LP-0023 on-chain smart contract verification standards, the approval pipeline queries the LEZ Program Registry directly through `ProgramVerifier` / `LezRegVerifier` (`lezreg-sdk`) with zero local allow-list or `deployments.json` fallback:
+Aligning with on-chain smart contract source verification standards, the approval pipeline queries the LEZ Program Registry directly through `ProgramVerifier` / `LezRegVerifier` (`lezreg-sdk`) with zero local allow-list or `deployments.json` fallback:
 
 - **`VerificationStatus`:**
   - `Verified { source }`: Intrinsic LEZ protocol system program (`NATIVE_TOKEN_PROGRAM_ID`, `PROGRAM_LOADER_ACCOUNT_ID`).
@@ -540,6 +506,12 @@ To ensure desktop user interfaces and automated reconcilers receive accurate, no
 3. **Error Propagation:** If the typed RPC query fails, the underlying `SdkError` is returned for caller diagnostics.
 4. **Desktop UI Integration:** This provides a unified, single source of truth for all transaction types requiring sequencer confirmation (L1 $\to$ LEZ Channel Bridges, Native Transfers, and Contract Calls), ensuring consistent lifecycle tracking.
 
+### 4.19 Native NFT Wallet Engine (`nft/`, `decode/nft.rs`, `sdk-ffi`, `cli`)
+
+- **Native `nft_core` Support (`sdk-engine/src/nft/mod.rs`):** Decodes `nft_core` actor states (`NftState::{Definition, Master, Copy}`) using non-panicking `borsh::from_slice`, keeping assets with missing or malformed metadata visible with collection/token identifiers and explicit `NftMetadataStatus`.
+- **Transfers & Slot Setup:** Enforces pre-flight ownership and collection invariants (`validate_transferable_holding`) and executes both transparent transfers and unlinkable shielded private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), alongside holding initialization (`InitializeHolding`) and pending credit claims (`owned_pending_messages`).
+- **API Parity:** Exposes collection grouping, asset enumeration, transfers, holding setup, and private credit claiming across `OwnerApi` / `DAppApi`, `sdk-ffi` (`e_wallet_*nft*`), and the `evice-wallet nft` CLI. See [nft-wallet/README.md](nft-wallet/README.md).
+
 ## 5. Security & Privacy Model
 
 ### 5.1 Threat Mitigations
@@ -568,27 +540,3 @@ To ensure desktop user interfaces and automated reconcilers receive accurate, no
 - **Client-Side Cryptography:** All private keys, Argon2id derivations, and transaction signings occur exclusively within local host memory.
 - **Zero Telemetry:** The SDK does not include any telemetry, analytics, tracking pings, or diagnostic reporting to external servers.
 - **Minimal Sequencer Trust:** The wallet relies on the configured LEZ sequencer solely for broadcasting signed transactions and querying committed state.
-
-## 6. Implementation Status & Incremental Roadmap
-
-Following the project's phased delivery approach, the architecture document reflects factual, currently implemented systems, with future capabilities staged for incremental addition:
-
-### Current Implementation (Core Headless Engine, FFI, Tooling & Smart Contract)
-
-- [x] Three-tier architecture skeleton (`sdk-engine`, `sdk-ffi`, `cli`, `evidence-tool`).
-- [x] In-memory session store with per-account grants (`Read`, `Propose`, `IdentityRead`, `IdentityPropose`) and automatic expiration.
-- [x] Immutable request pipeline with deterministic 32-byte SHA-256 intent hashing.
-- [x] Non-blocking asynchronous approval handler trait (`CliApprovalHandler`, `PolicyApprovalHandler`, `FfiApprovalHandler`).
-- [x] Calldata instruction decoders for Native, Token, ATA, and Testimonial programs.
-- [x] Pre-execution effect simulator and balance diff projector.
-- [x] Program source verification abstraction conforming to reproducible smart contract registry standards.
-- [x] Direct native & token transaction execution pipeline with pre-flight checks, verifier integration, and atomic state transitions.
-- [x] Clean-room Logos Name Service (LNS) `.lez` resolver with Argon2id derivation, live sequencer PDA query, AES-256-GCM profile decryption, and caching.
-- [x] Identity Accountability cryptographic primitives (HKDF derivation, scoped nullifiers, Two-Tier Shamir Secret Sharing over GF($2^8$), BIP-340 Schnorr attestations, and secp256k1 ECDH).
-- [x] Crash-safe atomic store with write-then-rename and `.bak` recovery.
-- [x] Automated CI pipelines for Linux and macOS tracking upstream LEZ `v0.4.0`.
-- [x] **Full C-ABI FFI Layer (`sdk-ffi`):** Complete `extern "C"` surface with opaque pointer handles (`FfiSdkEngine`), panic-safe JSON serialization (`{"ok": true, ...}` / `{"ok": false, "error": "..."}`), non-blocking approval callback bridge supporting synchronous decisions & asynchronous deferred approvals, memory lifecycle (`e_wallet_free_string`), and auto-generated C header (`include/e_wallet_sdk.h`).
-- [x] **Comprehensive CLI Subcommands (`cli`):** Full dispatch wiring for wallet lifecycle (`create`, `open`, `restore`), account management (`create-public`, `create-private`, `list`, `balance`), transfers across 4 directions with transparent `.lez` LNS name resolution and interactive terminal approval modal, and token operations (`create-definition`, `initialize-holding`, `transfer`, `mint`, `burn`, `balance`).
-- [x] **Standalone Development Environment (`dev-env/`, Docker, Justfile):** Containerized and native standalone LEZ sequencer with mocked Bedrock L1, pre-funded Alice & Bob genesis accounts, fast `RISC0_DEV_MODE=1` execution, zero external network dependency, and declarative `Justfile` tasks (`dev-start`, `dev-stop`, `dev-health`, `dev-fund`, `dev-clean`).
-- [x] **On-Chain Smart Contract & Dispatcher Tooling (`programs/`, `tools/`, `deployments.json`):** RISC-V zkVM `testimonial-program` with `SUBMISSION_ID` attribution, `lez-dispatcher` program deployment and transaction dispatch CLI, dynamic multi-network `deployments.json` registry, and `evidence-tool` adoption auditor.
-- [x] **Basecamp Integration & Reference Mini-Apps (`e-wallet-core`, `e-wallet-ui`, `dao-miniapp`):** Core C++20 and UI QML Basecamp modules published to catalog (`logos-modules-release-base`), native EmPoWer PoW mining & L1 → LEZ channel bridge, on-chain testimonial submission on testnet 0.3 - 0.4, and Logos DAO Governance reference mini-app.
