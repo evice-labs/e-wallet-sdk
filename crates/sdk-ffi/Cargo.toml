@@ -10,17 +10,17 @@ name = "e_wallet_sdk"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-sdk-engine = { workspace = true }
-async-trait = { workspace = true }
-bip39 = { workspace = true }
-dashmap = { workspace = true }
-hex = { workspace = true }
-lee = { workspace = true }
-lee_core = { workspace = true }
-log = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-tokio = { workspace = true }
+sdk-engine.workspace = true
+async-trait.workspace = true
+bip39.workspace = true
+dashmap.workspace = true
+hex.workspace = true
+lee.workspace = true
+lee_core.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
-uuid = { workspace = true }
+uuid.workspace = true
