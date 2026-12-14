@@ -1,0 +1,18 @@
+[package]
+name = "nft-gate-verifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LEZ on-chain RISC0 actor program for deterministic NFT collection membership gating"
+
+[dependencies]
+# Do NOT inherit `host` feature here so guest builds stay host-free.
+borsh = { version = "1.5.7", default-features = false, features = ["derive"] }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+nft-membership-verifier = { path = "../../crates/nft-membership/verifier" }
+sha2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", features = ["host"] }
+nft-membership-prover = { path = "../../crates/nft-membership/prover" }
+rand.workspace = true
