@@ -1,0 +1,19 @@
+[package]
+name = "nft-membership-verifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic no_std verifier for privacy-preserving LEZ NFT collection membership proofs"
+
+[features]
+default = []
+std = ["borsh/std", "serde/std"]
+
+[dependencies]
+borsh = { version = "1.5.7", default-features = false, features = ["derive"] }
+curve25519-dalek.workspace = true
+serde = { version = "1.0.60", default-features = false, features = ["derive", "alloc"] }
+sha2 = { version = "0.10", default-features = false }
+
+[target.'cfg(target_os = "zkvm")'.dependencies]
+risc0-zkvm = { version = "=3.1.0", default-features = false }
