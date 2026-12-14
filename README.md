@@ -11,7 +11,7 @@ Provides the foundational wallet infrastructure, developer SDK, and integration 
 | Track | Status | Entry Documentation |
 |---|---|---|
 | **LEZ Wallet & Provider SDK** | Active | [ARCHITECTURE.md](docs/ARCHITECTURE.md), [sdk-api-reference.md](docs/sdk-api-reference.md) |
-| **NFT Wallet** | Active | [docs/nft-wallet/README.md](docs/nft-wallet/README.md) |
+| **NFT Wallet & Private Ownership Proof** | Active | [docs/nft-wallet/README.md](docs/nft-wallet/README.md), [membership-proof-spec.md](docs/nft-wallet/membership-proof-spec.md), [benchmarks.md](docs/nft-wallet/benchmarks.md) |
 | **Combined Blockchain & Multi-Zone Wallet** | Planned | Reserved `docs/blockchain-wallet/` |
 
 For comprehensive technical details on the underlying engine, security models, and subsystems, refer to [ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -38,12 +38,16 @@ e-wallet-sdk/
 ├── Justfile                    # Declarative task runner (just dev-start, dev-health, dev-fund)
 ├── LICENSE-MIT / LICENSE-APACHE
 ├── crates/
-│   ├── sdk-engine/             # Core wallet engine (pure Rust, no Qt)
-│   ├── sdk-ffi/                # C-ABI FFI layer for Basecamp module binding
-│   ├── cli/                    # Command-line interface (`evice-wallet`)
-│   └── evidence-tool/          # Adoption verification tool for on-chain testimonials
+│   ├── sdk-engine/                 # Core wallet engine (pure Rust, no Qt)
+│   ├── sdk-ffi/                    # C-ABI FFI layer for Basecamp module binding
+│   ├── cli/                        # Command-line interface (`evice-wallet`)
+│   ├── evidence-tool/              # Adoption verification tool for on-chain testimonials
+│   └── nft-membership/             # Private NFT collection membership proof crates
+│       ├── verifier/               # Pure `#![no_std]` GK-MultiTag collection proof verifier
+│       └── prover/                 # Client prover and RISC0 zkVM cycle benchmark runner (`membership_bench`)
 ├── programs/
-│   └── testimonial-program/    # On-chain testimonial smart contract (RISC-V zkVM guest)
+│   ├── testimonial-program/        # On-chain testimonial smart contract (RISC-V zkVM guest)
+│   └── nft-gate-verifier/          # On-chain NFT collection membership verifier actor & guest
 ├── tools/
 │   └── dispatcher/             # Program deployment and on-chain dispatch CLI (`lez-dispatcher`)
 ├── deployments.json            # On-chain program deployment registry (testnet & dev-env)
@@ -56,7 +60,7 @@ e-wallet-sdk/
 ├── docs/                       # Specifications and technical documentation
 │   ├── ARCHITECTURE.md         # System architecture & technical specification
 │   ├── sdk-api-reference.md    # Complete SDK API reference & JSON wire format
-│   └── nft-wallet/             # Native NFT wallet documentation
+│   └── nft-wallet/             # NFT wallet, membership proof spec & benchmark documentation
 └── .github/workflows/          # Multi-platform CI workflows (Linux & macOS)
 ```
 
@@ -188,9 +192,10 @@ e-wallet-sdk/
 - **Accurate Lifecycle States:** Distinguishes between transactions pending in the mempool (`status: "pending"`, `block_id: null`), dropped transactions (`status: "dropped"` when on-chain nonce advances past submitted nonce), committed transactions (`status: "confirmed"`, `block_id: <u64>`, returning actual `fee_paid`, `gas_exec`, `gas_stor`), and reverted on-chain transactions (`status: "failed"`, `block_id: <u64>` according to the execution receipt).
 - **Unified Engine Single Source of Truth:** Powers consistent status determination across all on-chain actions (transfers, L1 $\to$ LEZ channel bridge deposits, contract interactions) with zero mock fallbacks.
 
-#### 17. Native NFT Wallet Engine (`nft/`, `sdk-ffi`, `cli`)
+#### 17. Native NFT Wallet & Private Membership Proofs (`nft/`, `nft-membership/`, `nft-gate-verifier`)
 
 - **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 9 C-ABI FFI functions (`e_wallet_*nft*`), and `evice-wallet nft` CLI subcommands. See [docs/nft-wallet/README.md](docs/nft-wallet/README.md).
+- **Zero-Trusted-Setup Private Membership Proofs (`nft-membership/verifier`, `nft-membership/prover`, `programs/nft-gate-verifier`):** `GK-MultiTag` over Ristretto255 with hardware RISC0 SHA-256 precompile dispatch, single batched MSM verification (`7,243,349` cycles / `72.43%` of `MAX_GAS_EXEC` at `MAX_RING_SIZE = 16`, `3.035 ms` desktop proving), context nullifier replay resistance, consensus `ValidityWindows`, and monotonic epoch supersession verified 1:1 across native and RISC0 guest targets. See [membership-proof-spec.md](docs/nft-wallet/membership-proof-spec.md) and [benchmarks.md](docs/nft-wallet/benchmarks.md).
 
 ## Quick Start
 
