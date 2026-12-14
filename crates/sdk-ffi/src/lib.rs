@@ -144,6 +144,7 @@ mod approval;
 mod dapp;
 mod dto;
 mod identity;
+mod nft;
 mod pow;
 mod wallet;
 
@@ -151,6 +152,7 @@ pub use approval::*;
 pub use dapp::*;
 pub use dto::*;
 pub use identity::*;
+pub use nft::*;
 pub use pow::*;
 pub use wallet::*;
 
@@ -635,6 +637,105 @@ mod tests {
         assert_eq!(exp["mnemonic"], restored_phrase);
 
         unsafe { e_wallet_engine_free(engine3) };
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_ffi_nft_programs_discovery_and_transfer_validation() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("test_e_wallet_nft_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let path_str = CString::new(tmp_dir.to_str().unwrap()).unwrap();
+
+        let engine = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
+        assert!(!engine.is_null());
+
+        let pass = CString::new("nft-pass-123").unwrap();
+        let created = read_and_free_json(unsafe { e_wallet_create_wallet(engine, pass.as_ptr()) });
+        assert_eq!(created["ok"], true);
+
+        let priv_label = CString::new("Vault NFT").unwrap();
+        let priv_res = read_and_free_json(unsafe {
+            e_wallet_create_account_private(engine, priv_label.as_ptr())
+        });
+        assert_eq!(priv_res["ok"], true);
+        let priv_id = priv_res["account_id"].as_str().unwrap().to_string();
+
+        let pub_label = CString::new("Public Dest").unwrap();
+        let pub_res = read_and_free_json(unsafe {
+            e_wallet_create_account_public(engine, pub_label.as_ptr())
+        });
+        assert_eq!(pub_res["ok"], true);
+        let pub_id = pub_res["account_id"].as_str().unwrap().to_string();
+
+        // Default canonical LEZ v0.4 NFT program is always present.
+        let progs = read_and_free_json(unsafe { e_wallet_list_nft_programs(engine) });
+        assert_eq!(progs["ok"], true);
+        let list = progs["programs"].as_array().unwrap();
+        assert!(
+            list.iter()
+                .any(|v| v.as_str() == Some(sdk_engine::DEFAULT_NFT_PROGRAM_ID))
+        );
+
+        // Register custom NFT program ID.
+        let custom_prog = AccountId::new([9u8; 32]).to_string();
+        let custom_cstr = CString::new(custom_prog.as_str()).unwrap();
+        let reg = read_and_free_json(unsafe {
+            e_wallet_register_nft_program(engine, custom_cstr.as_ptr())
+        });
+        assert_eq!(reg["ok"], true);
+
+        let progs2 = read_and_free_json(unsafe { e_wallet_list_nft_programs(engine) });
+        assert!(
+            progs2["programs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some(custom_prog.as_str()))
+        );
+
+        // Empty NFT listing & collections succeed on fresh keystore without network errors failing empty private views.
+        let priv_cstr = CString::new(priv_id.clone()).unwrap();
+        let nfts = read_and_free_json(unsafe {
+            e_wallet_list_all_nfts(engine, priv_cstr.as_ptr(), false)
+        });
+        assert_eq!(nfts["ok"], true);
+        assert!(nfts["nfts"].as_array().unwrap().is_empty());
+
+        let cols = read_and_free_json(unsafe {
+            e_wallet_list_all_nft_collections(engine, priv_cstr.as_ptr())
+        });
+        assert_eq!(cols["ok"], true);
+        assert!(cols["collections"].as_array().unwrap().is_empty());
+
+        // Proposing transfer of an unowned private NFT holding must be rejected before approval.
+        let caller = CString::new("nft_dapp").unwrap();
+        let conn = read_and_free_json(unsafe { e_wallet_connect(engine, caller.as_ptr(), 1) });
+        let sid = CString::new(conn["session_id"].as_str().unwrap()).unwrap();
+        let grant_kind = CString::new("propose").unwrap();
+        let _ = read_and_free_json(unsafe {
+            e_wallet_grant_account(
+                engine,
+                sid.as_ptr(),
+                priv_cstr.as_ptr(),
+                grant_kind.as_ptr(),
+            )
+        });
+
+        let to_cstr = CString::new(pub_id).unwrap();
+        let reject_tx = read_and_free_json(unsafe {
+            e_wallet_propose_nft_transfer(
+                engine,
+                sid.as_ptr(),
+                priv_cstr.as_ptr(),
+                to_cstr.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        });
+        assert_eq!(reject_tx["ok"], false);
+
+        unsafe { e_wallet_engine_free(engine) };
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

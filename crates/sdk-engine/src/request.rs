@@ -87,6 +87,18 @@ pub enum RequestKind {
         definition: AccountId,
         amount: u128,
     },
+    NftTransfer {
+        from_account: AccountId,
+        to_account: AccountId,
+        nft_program_id: AccountId,
+        definition_id: AccountId,
+        holding_kind: String,
+    },
+    NftInitializeHolding {
+        account: AccountId,
+        nft_program_id: AccountId,
+        definition_id: AccountId,
+    },
     GenericCall {
         mentions: Vec<AccountId>,
         calldata: Vec<u8>,

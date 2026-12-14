@@ -4,7 +4,17 @@
 
 ## Overview
 
-Provides the foundational wallet infrastructure, developer SDK, and integration tooling for the Logos Execution Zone (LEZ). For comprehensive technical details on the underlying engine, security models, and subsystems, refer to [ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Provides the foundational wallet infrastructure, developer SDK, and integration tooling for the Logos Execution Zone (LEZ).
+
+### Documentation Map (By Domain)
+
+| Track | Status | Entry Documentation |
+|---|---|---|
+| **LEZ Wallet & Provider SDK** | Active | [ARCHITECTURE.md](docs/ARCHITECTURE.md), [sdk-api-reference.md](docs/sdk-api-reference.md) |
+| **NFT Wallet** | Active | [docs/nft-wallet/README.md](docs/nft-wallet/README.md) |
+| **Combined Blockchain & Multi-Zone Wallet** | Planned | Reserved `docs/blockchain-wallet/` |
+
+For comprehensive technical details on the underlying engine, security models, and subsystems, refer to [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 It solves the core challenges of asset custody, dApp communication, and transaction security on LEZ:
 
@@ -36,7 +46,7 @@ e-wallet-sdk/
 │   └── testimonial-program/    # On-chain testimonial smart contract (RISC-V zkVM guest)
 ├── tools/
 │   └── dispatcher/             # Program deployment and on-chain dispatch CLI (`lez-dispatcher`)
-├── deployments.json            # On-chain program deployment registry (testnet 0.4 & dev-env)
+├── deployments.json            # On-chain program deployment registry (testnet & dev-env)
 ├── dev-env/                    # Standalone development environment & genesis fixtures
 │   ├── genesis_accounts.json   # Pre-funded Alice, Bob, and shielded circuit accounts
 │   ├── sequencer_config.json   # Standalone genesis parameters and mock channel config
@@ -44,10 +54,9 @@ e-wallet-sdk/
 │   └── README.md               # Standalone development environment guide
 ├── integration-tests/          # End-to-end integration test suites
 ├── docs/                       # Specifications and technical documentation
-│   ├── ARCHITECTURE.md         # Comprehensive system architecture & technical specification
+│   ├── ARCHITECTURE.md         # System architecture & technical specification
 │   ├── sdk-api-reference.md    # Complete SDK API reference & JSON wire format
-│   ├── program-deployment.md   # Smart contract compilation, deployment & dispatcher guide
-│   └── testnet-deployment-evidence.md # On-chain testnet deployment logs, block heights & transaction hashes
+│   └── nft-wallet/             # Native NFT wallet documentation
 └── .github/workflows/          # Multi-platform CI workflows (Linux & macOS)
 ```
 
@@ -150,7 +159,6 @@ e-wallet-sdk/
 - **On-Chain Dispatcher Tool (`tools/dispatcher`, `lez-dispatcher`):** CLI tool for chunked program bytecode deployment via `ProgramLoader`, sending on-chain testimonial transactions, checking registry status, and dispatching raw instructions.
 - **Unified Deployment Registry (`deployments.json`):** Tracks deployed program header accounts across `standalone` (local) and `testnet` (public) environments, dynamically linked with `TestimonialDecoder`.
 - **Adoption Evidence Auditing (`crates/evidence-tool`):** Audits on-chain testimonial records against verification criteria (150 distinct submitters across required intervals).
-- **Comprehensive Guide:** Complete build, deploy, and dispatch instructions documented in [`docs/program-deployment.md`](docs/program-deployment.md).
 
 #### 13. Native 4-Way Transfers & Smart Contract Dispatch (`api/`, `sdk-ffi`)
 
@@ -161,9 +169,9 @@ e-wallet-sdk/
 - **Account Selection & Consent:** Resolves connecting dApp account selection prompts via `ApprovalHandler::request_account_selection`, granting `GrantKind::Read` and `GrantKind::Propose` to authorized accounts while filtering internal identity accounts from account listings.
 - **Logos DAO Governance Reference Mini-App:** Demonstrates end-to-end integration of Wallet Provider SDK and Identity Accountability (Domain 6) for anonymous, Sybil-resistant voting via scoped nullifiers and BIP-340 Schnorr ballot attestations.
 
-#### 14. LEZ v0.4 Sequencer Client & Error Preservation (`client.rs`, `api/`)
+#### 14. LEZ Sequencer Client & Error Preservation (`client.rs`, `api/`)
 
-- **LEZ v0.4 Actor-Model Engine:** Targets official LEZ `v0.4.1` (`logos-execution-zone` rev `347821138182b9daf09b5a8472ef003d959f51b2`) directly via `TestnetSequencerClient` (including `get_zone_id()` for zone-scoped transaction authentication).
+- **LEZ Actor-Model Engine:** Targets `logos-execution-zone` (`v0.4.1`, rev `347821138182b9daf09b5a8472ef003d959f51b2`) directly via `TestnetSequencerClient` (including `get_zone_id()` for zone-scoped transaction authentication).
 - **Full RPC Error Preservation:** Preserves `code`, `message`, and `data` in JSON-RPC errors (preventing upstream error masking), allowing granular diagnosis of on-chain sequencer rejections.
 - **Universal Account Identifier Resolution (`resolve_account` / `e_wallet_resolve_account`):** Unified resolution accepting raw Base58, prefixed `Public/...`, `Private/...`, `*.lez` domain names, initial public keys (66-char hex `SigningKeyState`), and private receive keys (`<npk_hex>:<vpk_hex>`), returning canonical address, privacy type, `recipient_kind`, label, and local keystore ownership.
 - **Shielded + Public Balance Aggregation:** Aggregates zero-knowledge circuit shielded pool and public pool balances for private accounts with formatted thousand-separator presentation.
@@ -179,6 +187,10 @@ e-wallet-sdk/
 - **Direct Inclusion & Receipt Querying (`get_transaction_status` / `e_wallet_get_transaction_status`):** Queries sequencer block inclusion via `client.get_transaction`, execution status and fee telemetry via `client.get_transaction_receipt`, and sender nonce progression via `get_accounts_nonces`.
 - **Accurate Lifecycle States:** Distinguishes between transactions pending in the mempool (`status: "pending"`, `block_id: null`), dropped transactions (`status: "dropped"` when on-chain nonce advances past submitted nonce), committed transactions (`status: "confirmed"`, `block_id: <u64>`, returning actual `fee_paid`, `gas_exec`, `gas_stor`), and reverted on-chain transactions (`status: "failed"`, `block_id: <u64>` according to the execution receipt).
 - **Unified Engine Single Source of Truth:** Powers consistent status determination across all on-chain actions (transfers, L1 $\to$ LEZ channel bridge deposits, contract interactions) with zero mock fallbacks.
+
+#### 17. Native NFT Wallet Engine (`nft/`, `sdk-ffi`, `cli`)
+
+- **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 9 C-ABI FFI functions (`e_wallet_*nft*`), and `evice-wallet nft` CLI subcommands. See [docs/nft-wallet/README.md](docs/nft-wallet/README.md).
 
 ## Quick Start
 

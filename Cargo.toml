@@ -18,14 +18,17 @@ repository = "https://github.com/evice-labs/e-wallet-sdk"
 
 [workspace.dependencies]
 # LEZ monorepo crates
-wallet                = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "wallet" }
-lee                   = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "lee" }
-lee_core              = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "lee_core" }
-common                = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "common" }
-sequencer_service_rpc = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "sequencer_service_rpc", features = ["client"] }
-testnet_initial_state = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "testnet_initial_state" }
-bridge_core           = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "bridge_core" }
-program_loader_core   = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", package = "program_loader_core" }
+wallet                = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", package = "wallet" }
+lee                   = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", package = "lee" }
+lee_core              = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", package = "lee_core" }
+common                = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", package = "common" }
+sequencer_service_rpc = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", package = "sequencer_service_rpc", features = ["client"] }
+testnet_initial_state = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", package = "testnet_initial_state" }
+bridge_core           = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", package = "bridge_core" }
+program_loader_core   = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", package = "program_loader_core" }
+
+# LEZ Programs core types (NFT program)
+nft_core              = { git = "https://github.com/logos-blockchain/lez-programs.git", rev = "06c539b599dccde382947aaa22b3ae21274283b4", package = "nft_core" }
 
 # LEZ Program Registry SDK (read-only)
 lezreg-sdk = { git = "https://github.com/jefdiesel/lez-program-registry.git", rev = "7632c913961d466b71bef1b3d655d517ae5e53b8", package = "lezreg-sdk", default-features = false }

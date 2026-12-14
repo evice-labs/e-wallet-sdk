@@ -227,6 +227,8 @@ impl From<&ApprovalPrompt> for ApprovalPromptDto {
             request_kind: match &p.request.kind {
                 RequestKind::NativeTransfer { .. } => "native_transfer".to_string(),
                 RequestKind::TokenTransfer { .. } => "token_transfer".to_string(),
+                RequestKind::NftTransfer { .. } => "nft_transfer".to_string(),
+                RequestKind::NftInitializeHolding { .. } => "nft_initialize_holding".to_string(),
                 RequestKind::GenericCall { .. } => "generic_call".to_string(),
                 RequestKind::ContractCall { .. } => "contract_call".to_string(),
                 RequestKind::MultiActorPubTx { .. } => "pub_tx".to_string(),

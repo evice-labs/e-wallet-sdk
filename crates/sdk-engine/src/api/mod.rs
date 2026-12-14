@@ -18,11 +18,18 @@ use wallet::account::{AccountIdWithPrivacy, Label};
 use wallet::config::{WalletConfig, WalletConfigOverrides};
 use wallet::{WalletCore, WalletSequencerClient};
 
+use crate::api::engine::TransferRoute;
 use crate::approval::{ApprovalDecision, ApprovalHandler, ApprovalPrompt};
 use crate::client::TestnetSequencerClient;
 use crate::decode::DecoderRegistry;
 use crate::effects::EffectSimulator;
 use crate::error::{SdkError, SdkResult};
+use crate::nft::{
+    DefinitionLookup, NftCollectionView, NftItemView, PendingNftCreditView,
+    build_nft_item_from_states, decode_nft_state, default_nft_program_id,
+    discover_pending_nft_credits, execute_nft_initialize_holding, execute_nft_transfer,
+    group_nfts_by_collection, validate_transferable_holding,
+};
 use crate::queue::TxQueue;
 use crate::request::{PendingRequest, RequestId, RequestKind, RequestStatus, RequestStore};
 use crate::resolve::NameResolver;
@@ -232,6 +239,32 @@ pub trait DAppApi {
         description: Option<String>,
     ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
 
+    /// Propose an NFT transfer (`nft_core::Message::Transfer`) from `from_account` to `to`.
+    ///
+    /// Accepts Base58 account IDs, `Public/...`, `Private/...`, `PublicKey/...`, `npk:vpk`
+    /// private receive keys, or `.lez` names. Validates live/shielded ownership before creating
+    /// the approval prompt.
+    fn propose_nft_transfer(
+        &self,
+        session_id: &SessionId,
+        from_account: AccountId,
+        to: String,
+        nft_program_id: Option<AccountId>,
+        definition_id: Option<AccountId>,
+        from_privacy: Option<AccountPrivacy>,
+    ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
+
+    /// Propose initializing an NFT holding account (`nft_core::Message::InitializeHolding`)
+    /// so it can receive NFTs of `definition_id`.
+    fn propose_nft_initialize_holding(
+        &self,
+        session_id: &SessionId,
+        account: AccountId,
+        definition_id: AccountId,
+        nft_program_id: Option<AccountId>,
+        account_privacy: Option<AccountPrivacy>,
+    ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
+
     fn list_token_holdings(
         &self,
         session_id: &SessionId,
@@ -406,6 +439,40 @@ pub trait OwnerApi {
         &self,
         tx_hash: &str,
     ) -> impl std::future::Future<Output = SdkResult<TransactionStatusView>> + Send;
+
+    fn register_nft_program(
+        &self,
+        program_id: AccountId,
+    ) -> impl std::future::Future<Output = SdkResult<()>> + Send;
+
+    fn list_nft_programs(
+        &self,
+    ) -> impl std::future::Future<Output = SdkResult<Vec<AccountId>>> + Send;
+
+    fn list_all_nfts(
+        &self,
+        account_filter: Option<AccountId>,
+        include_empty: bool,
+    ) -> impl std::future::Future<Output = SdkResult<Vec<NftItemView>>> + Send;
+
+    fn list_all_nft_collections(
+        &self,
+        account_filter: Option<AccountId>,
+    ) -> impl std::future::Future<Output = SdkResult<Vec<NftCollectionView>>> + Send;
+
+    fn get_nft_detail(
+        &self,
+        account_id: AccountId,
+        nft_program_id: Option<AccountId>,
+    ) -> impl std::future::Future<Output = SdkResult<NftItemView>> + Send;
+
+    fn list_pending_nft_credits(
+        &self,
+    ) -> impl std::future::Future<Output = SdkResult<Vec<PendingNftCreditView>>> + Send;
+
+    fn claim_pending_nft_credits(
+        &self,
+    ) -> impl std::future::Future<Output = SdkResult<Vec<String>>> + Send;
 }
 
 mod dapp;
@@ -598,7 +665,46 @@ fn strip_case_insensitive_prefix<'a>(input: &'a str, prefixes: &[&str]) -> Optio
     None
 }
 
-fn strip_hex_prefix(s: &str) -> &str {
+pub(super) fn resolve_recipient_identity(
+    kc: &wallet::storage::key_chain::UserKeyChain,
+    to_account: AccountId,
+    is_to_private: bool,
+    foreign_recipient: Option<ParsedForeignRecipient>,
+) -> wallet::AccountIdentity {
+    match foreign_recipient {
+        Some(ParsedForeignRecipient::PublicForeign {
+            account_id,
+            initial_key,
+        }) => wallet::AccountIdentity::PublicForeign {
+            account_id,
+            initial_key,
+        },
+        Some(ParsedForeignRecipient::PrivateForeign {
+            account_id,
+            npk,
+            vpk,
+        }) => {
+            if is_private_account_local(kc, account_id) {
+                wallet::AccountIdentity::PrivateOwned(account_id)
+            } else {
+                wallet::AccountIdentity::PrivateForeign {
+                    npk,
+                    vpk,
+                    kind: lee_core::PrivateAccountKind::Regular,
+                }
+            }
+        }
+        None => {
+            if is_to_private {
+                wallet::AccountIdentity::PrivateOwned(to_account)
+            } else {
+                wallet::AccountIdentity::PublicNoSign(to_account)
+            }
+        }
+    }
+}
+
+pub(super) fn strip_hex_prefix(s: &str) -> &str {
     s.strip_prefix("0x")
         .or_else(|| s.strip_prefix("0X"))
         .unwrap_or(s)

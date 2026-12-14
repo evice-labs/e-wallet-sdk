@@ -68,6 +68,11 @@ enum Commands {
         #[command(subcommand)]
         action: TokenAction,
     },
+    /// Native LEZ v0.4 NFT operations (list, collections, inspect, init-holding, transfer, claim-pending)
+    Nft {
+        #[command(subcommand)]
+        action: NftAction,
+    },
     /// Resolve a Logos Name Service (.lez) name
     Resolve {
         /// The name to resolve (e.g. alice.lez).
@@ -228,12 +233,60 @@ enum IdentityAction {
     },
     /// Sign a verifiable BIP-340 Schnorr attestation within a given scope
     Attest {
-        /// Scope identifier
         #[arg(long)]
         scope: String,
-        /// Message payload to attest/sign
         #[arg(long)]
         message: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum NftAction {
+    /// List NFT holdings across all accounts or filtered by account
+    List {
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long)]
+        include_empty: bool,
+    },
+    /// List NFT holdings grouped by collection
+    Collections {
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Inspect an NFT holding account and its collection definition/metadata
+    Inspect {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        program: Option<String>,
+    },
+    /// Initialize an NFT holding slot for a collection on an account
+    InitHolding {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        definition: String,
+        #[arg(long)]
+        program: Option<String>,
+    },
+    /// Transfer an owned NFT (Master or Printed Copy) to a public, private (npk:vpk), or .lez recipient
+    Transfer {
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        definition: Option<String>,
+        #[arg(long)]
+        program: Option<String>,
+    },
+    /// Discover and claim incoming pending private NFT credits
+    ClaimPending,
+    /// Register an additional custom NFT program ID to track
+    RegisterProgram {
+        #[arg(long)]
+        program: String,
     },
 }
 
@@ -357,6 +410,68 @@ async fn resolve_or_parse_account(engine: &SdkEngine, target: &str) -> Result<Ac
     } else {
         AccountId::from_str(target)
             .map_err(|e| anyhow::anyhow!("Invalid AccountId '{}': {:?}", target, e))
+    }
+}
+
+async fn wait_request_terminal(
+    engine: &SdkEngine,
+    req_id: &sdk_engine::RequestId,
+) -> Result<sdk_engine::RequestStatus> {
+    let mut status = engine
+        .get_request_status(req_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("Get status error: {:?}", e))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while matches!(
+        status,
+        sdk_engine::request::RequestStatus::PendingApproval
+            | sdk_engine::request::RequestStatus::Approved
+            | sdk_engine::request::RequestStatus::Submitted { .. }
+    ) && tokio::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        status = engine
+            .get_request_status(req_id)
+            .await
+            .map_err(|e| anyhow::anyhow!("Get status error: {:?}", e))?;
+    }
+    Ok(status)
+}
+
+fn print_nft_item(item: &sdk_engine::NftItemView) {
+    let col = item.collection_name.as_deref().unwrap_or("<unresolved>");
+    let kind = match item.holding_kind {
+        sdk_engine::NftHoldingKind::Master { print_balance } => {
+            format!("Master (print_balance={})", print_balance)
+        }
+        sdk_engine::NftHoldingKind::Copy { owned } => format!("Copy (owned={})", owned),
+    };
+    let privacy = match item.privacy {
+        AccountPrivacy::Public => "Public",
+        AccountPrivacy::Private => "Private",
+    };
+    println!("Token ID:    {}", item.token_id);
+    println!("Collection:  {} ({})", col, item.definition_id);
+    println!(
+        "Holding:     {} [{}]{}",
+        item.holding_account_id,
+        privacy,
+        item.account_label
+            .as_deref()
+            .map(|l| format!(" ({})", l))
+            .unwrap_or_default()
+    );
+    println!("Kind:        {} | Owned: {}", kind, item.is_owned);
+    println!("Program:     {}", item.nft_program_id);
+    if let Some(supply) = item.printable_supply {
+        println!("Supply:      {}", supply);
+    }
+    println!("Metadata:    {:?}", item.metadata_status);
+    if let Some(ref meta) = item.metadata {
+        println!("URI ({:?}):  {}", meta.standard, meta.uri);
+        if !meta.creators.is_empty() {
+            println!("Creators:    {}", meta.creators);
+        }
     }
 }
 
@@ -688,6 +803,177 @@ pub async fn main() -> Result<()> {
             println!("║ Request ID:  {:<43} ║", req_id.to_string());
             println!("║ Status:      {:<43} ║", format!("{:?}", status));
             println!("╚══════════════════════════════════════════════════════════╝");
+        }
+
+        Commands::Nft { action } => {
+            ensure_wallet_exists(&data_dir)?;
+            let pw = get_password(&cli.password, "Enter wallet password")?;
+            let engine = init_or_open_engine(&data_dir, &pw, handler)?;
+
+            match action {
+                NftAction::RegisterProgram { program } => {
+                    let prog_id = AccountId::from_str(program.trim()).map_err(|e| {
+                        anyhow::anyhow!("Invalid NFT program ID '{}': {:?}", program, e)
+                    })?;
+                    engine
+                        .register_nft_program(prog_id)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Register NFT program error: {:?}", e))?;
+                    println!("[✓] Registered NFT program: {}", prog_id);
+                }
+                NftAction::List {
+                    account,
+                    include_empty,
+                } => {
+                    let filter_id = match account {
+                        Some(ref target) => Some(resolve_or_parse_account(&engine, target).await?),
+                        None => None,
+                    };
+                    let items = engine
+                        .list_all_nfts(filter_id, include_empty)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("List NFTs error: {:?}", e))?;
+                    if items.is_empty() {
+                        println!("No NFT holdings found.");
+                    } else {
+                        for item in &items {
+                            println!("────────────────────────────────────────────────────────");
+                            print_nft_item(item);
+                        }
+                        println!("────────────────────────────────────────────────────────");
+                        println!("Total NFT holdings: {}", items.len());
+                    }
+                }
+                NftAction::Collections { account } => {
+                    let filter_id = match account {
+                        Some(ref target) => Some(resolve_or_parse_account(&engine, target).await?),
+                        None => None,
+                    };
+                    let collections = engine
+                        .list_all_nft_collections(filter_id)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("List NFT collections error: {:?}", e))?;
+                    if collections.is_empty() {
+                        println!("No NFT collections held.");
+                    } else {
+                        for col in &collections {
+                            println!(
+                                "• {} ({}) — {} owned ({} master, {} copy) — metadata: {:?}",
+                                col.name,
+                                col.definition_id,
+                                col.owned_count,
+                                col.master_count,
+                                col.copy_count,
+                                col.metadata_status
+                            );
+                        }
+                        println!("Total collections: {}", collections.len());
+                    }
+                }
+                NftAction::Inspect { account, program } => {
+                    let acc_id = resolve_or_parse_account(&engine, &account).await?;
+                    let prog_opt = match program {
+                        Some(ref p) => Some(
+                            AccountId::from_str(p.trim())
+                                .map_err(|e| anyhow::anyhow!("Invalid program ID: {:?}", e))?,
+                        ),
+                        None => None,
+                    };
+                    let item = engine
+                        .get_nft_detail(acc_id, prog_opt)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Inspect NFT error: {:?}", e))?;
+                    print_nft_item(&item);
+                }
+                NftAction::InitHolding {
+                    account,
+                    definition,
+                    program,
+                } => {
+                    let acc_id = resolve_or_parse_account(&engine, &account).await?;
+                    let def_id = resolve_or_parse_account(&engine, &definition).await?;
+                    let prog_opt = match program {
+                        Some(ref p) => Some(
+                            AccountId::from_str(p.trim())
+                                .map_err(|e| anyhow::anyhow!("Invalid program ID: {:?}", e))?,
+                        ),
+                        None => None,
+                    };
+                    let session_id = engine
+                        .connect("evice-wallet-cli".into(), sdk_engine::API_VERSION)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Session error: {:?}", e))?;
+                    engine
+                        .grant_account(&session_id, acc_id, GrantKind::Propose)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Grant error: {:?}", e))?;
+
+                    let req_id = engine
+                        .propose_nft_initialize_holding(&session_id, acc_id, def_id, prog_opt, None)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Init NFT holding error: {:?}", e))?;
+                    let status = wait_request_terminal(&engine, &req_id).await?;
+                    println!("[✓] NFT InitHolding Request {}: {:?}", req_id, status);
+                }
+                NftAction::Transfer {
+                    from,
+                    to,
+                    definition,
+                    program,
+                } => {
+                    let from_id = resolve_or_parse_account(&engine, &from).await?;
+                    let def_opt = match definition {
+                        Some(ref d) => Some(
+                            AccountId::from_str(d.trim())
+                                .map_err(|e| anyhow::anyhow!("Invalid definition ID: {:?}", e))?,
+                        ),
+                        None => None,
+                    };
+                    let prog_opt = match program {
+                        Some(ref p) => Some(
+                            AccountId::from_str(p.trim())
+                                .map_err(|e| anyhow::anyhow!("Invalid program ID: {:?}", e))?,
+                        ),
+                        None => None,
+                    };
+                    let session_id = engine
+                        .connect("evice-wallet-cli".into(), sdk_engine::API_VERSION)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Session error: {:?}", e))?;
+                    engine
+                        .grant_account(&session_id, from_id, GrantKind::Propose)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Grant error: {:?}", e))?;
+
+                    let req_id = engine
+                        .propose_nft_transfer(&session_id, from_id, to, prog_opt, def_opt, None)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("NFT transfer error: {:?}", e))?;
+                    let status = wait_request_terminal(&engine, &req_id).await?;
+                    println!("[✓] NFT Transfer Request {}: {:?}", req_id, status);
+                }
+                NftAction::ClaimPending => {
+                    let credits = engine
+                        .list_pending_nft_credits()
+                        .await
+                        .map_err(|e| anyhow::anyhow!("List pending NFT credits error: {:?}", e))?;
+                    if credits.is_empty() {
+                        println!("No pending private NFT credits found.");
+                    } else {
+                        println!(
+                            "Found {} pending private NFT credit(s); claiming...",
+                            credits.len()
+                        );
+                        let hashes = engine
+                            .claim_pending_nft_credits()
+                            .await
+                            .map_err(|e| anyhow::anyhow!("Claim NFT credits error: {:?}", e))?;
+                        for tx in hashes {
+                            println!("[✓] Claimed pending NFT credit in tx {}", tx);
+                        }
+                    }
+                }
+            }
         }
 
         Commands::Token { action } => {
