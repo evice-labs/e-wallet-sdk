@@ -144,6 +144,7 @@ mod approval;
 mod dapp;
 mod dto;
 mod identity;
+mod media;
 mod nft;
 mod pow;
 mod wallet;
@@ -152,6 +153,7 @@ pub use approval::*;
 pub use dapp::*;
 pub use dto::*;
 pub use identity::*;
+pub use media::*;
 pub use nft::*;
 pub use pow::*;
 pub use wallet::*;
@@ -734,6 +736,81 @@ mod tests {
             )
         });
         assert_eq!(reject_tx["ok"], false);
+
+        unsafe { e_wallet_engine_free(engine) };
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_ffi_media_policy_blocking_and_staging_ingest() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("test_e_wallet_media_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let path_str = CString::new(tmp_dir.to_str().unwrap()).unwrap();
+
+        let engine = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
+        assert!(!engine.is_null());
+
+        let pass_str = CString::new("mediapass123").unwrap();
+        let create_json =
+            read_and_free_json(unsafe { e_wallet_create_wallet(engine, pass_str.as_ptr()) });
+        assert_eq!(create_json["ok"], true);
+
+        let pol_json = read_and_free_json(unsafe { e_wallet_get_media_privacy_policy(engine) });
+        assert_eq!(pol_json["ok"], true);
+        assert_eq!(pol_json["centralized_media_fetch_enabled"], true);
+        assert_eq!(
+            pol_json["allow_centralized_media_for_private_accounts"],
+            false
+        );
+
+        let http_uri = CString::new("https://cdn.example.invalid/nft.json").unwrap();
+        let res_json = read_and_free_json(unsafe {
+            e_wallet_resolve_nft_metadata(engine, http_uri.as_ptr(), std::ptr::null(), true)
+        });
+        assert_eq!(res_json["ok"], true);
+        assert_eq!(res_json["status"], "centralized_blocked_private");
+
+        let logos_uri = CString::new("logos://zDz1234567890abcdef").unwrap();
+        let kind_meta = CString::new("metadata").unwrap();
+        let st_json = read_and_free_json(unsafe {
+            e_wallet_prepare_media_staging_path(engine, logos_uri.as_ptr(), kind_meta.as_ptr())
+        });
+        assert_eq!(st_json["ok"], true);
+        let staging_path = st_json["staging_path"].as_str().unwrap().to_string();
+        std::fs::write(
+            &staging_path,
+            br#"{"name":"Stage NFT","description":"Ingested via storage_module"}"#,
+        )
+        .unwrap();
+
+        let c_staging = CString::new(staging_path).unwrap();
+        let c_mime = CString::new("application/json").unwrap();
+        let ing_json = read_and_free_json(unsafe {
+            e_wallet_ingest_nft_media_file(
+                engine,
+                logos_uri.as_ptr(),
+                kind_meta.as_ptr(),
+                c_staging.as_ptr(),
+                c_mime.as_ptr(),
+                std::ptr::null(),
+                true,
+            )
+        });
+        assert_eq!(ing_json["ok"], true);
+        assert_eq!(ing_json["parsed_metadata"]["name"], "Stage NFT");
+
+        let cached_json = read_and_free_json(unsafe {
+            e_wallet_resolve_nft_metadata(engine, logos_uri.as_ptr(), std::ptr::null(), true)
+        });
+        assert_eq!(cached_json["ok"], true);
+        assert_eq!(cached_json["status"], "cached");
+
+        let set_json = read_and_free_json(unsafe {
+            e_wallet_set_media_privacy_policy(engine, false, false, std::ptr::null())
+        });
+        assert_eq!(set_json["ok"], true);
+        assert_eq!(set_json["centralized_media_fetch_enabled"], false);
 
         unsafe { e_wallet_engine_free(engine) };
         let _ = std::fs::remove_dir_all(&tmp_dir);

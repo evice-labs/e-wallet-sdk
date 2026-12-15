@@ -24,6 +24,10 @@ use crate::client::TestnetSequencerClient;
 use crate::decode::DecoderRegistry;
 use crate::effects::EffectSimulator;
 use crate::error::{SdkError, SdkResult};
+use crate::media::{
+    LogosStorageUploadResult, MediaIngestResult, MediaKind, MediaPrivacyPolicy,
+    ResolvedNftMetadataView,
+};
 use crate::nft::{
     DefinitionLookup, NftCollectionView, NftItemView, PendingNftCreditView,
     build_nft_item_from_states, decode_nft_state, default_nft_program_id,
@@ -473,6 +477,47 @@ pub trait OwnerApi {
     fn claim_pending_nft_credits(
         &self,
     ) -> impl std::future::Future<Output = SdkResult<Vec<String>>> + Send;
+
+    fn get_media_privacy_policy(
+        &self,
+    ) -> impl std::future::Future<Output = SdkResult<MediaPrivacyPolicy>> + Send;
+
+    fn set_media_privacy_policy(
+        &self,
+        centralized_enabled: bool,
+        allow_for_private: bool,
+        logos_storage_api_url: Option<String>,
+    ) -> impl std::future::Future<Output = SdkResult<MediaPrivacyPolicy>> + Send;
+
+    fn resolve_nft_metadata(
+        &self,
+        uri: &str,
+        standard: crate::nft::NftMetadataStandard,
+        is_private_account: bool,
+    ) -> impl std::future::Future<Output = SdkResult<ResolvedNftMetadataView>> + Send;
+
+    fn upload_nft_media(
+        &self,
+        file_path: &std::path::Path,
+        mime_type: Option<&str>,
+        advertise: bool,
+    ) -> impl std::future::Future<Output = SdkResult<LogosStorageUploadResult>> + Send;
+
+    fn prepare_media_staging_path(
+        &self,
+        uri: &str,
+        media_kind: MediaKind,
+    ) -> impl std::future::Future<Output = SdkResult<std::path::PathBuf>> + Send;
+
+    fn ingest_nft_media_file(
+        &self,
+        uri: &str,
+        media_kind: MediaKind,
+        staged_file_path: &std::path::Path,
+        mime_type: Option<&str>,
+        standard: crate::nft::NftMetadataStandard,
+        is_private_account: bool,
+    ) -> impl std::future::Future<Output = SdkResult<MediaIngestResult>> + Send;
 }
 
 mod dapp;

@@ -11,6 +11,10 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+fn default_true() -> bool {
+    true
+}
+
 /// Tracked on-chain token holding metadata.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TokenHoldingEntry {
@@ -41,6 +45,12 @@ pub struct SdkPersistentState {
     pub nft_program_ids: Vec<String>,
     #[serde(default)]
     pub seed_backed_up: bool,
+    #[serde(default = "default_true")]
+    pub centralized_media_fetch_enabled: bool,
+    #[serde(default)]
+    pub allow_centralized_media_for_private_accounts: bool,
+    #[serde(default)]
+    pub logos_storage_api_url: Option<String>,
 }
 
 /// Atomic persistent store.
@@ -68,6 +78,8 @@ impl PersistentStore {
             SdkPersistentState {
                 lns_enabled: true,
                 program_verification_enabled: true,
+                centralized_media_fetch_enabled: true,
+                allow_centralized_media_for_private_accounts: false,
                 ..Default::default()
             }
         };
@@ -179,6 +191,9 @@ mod tests {
             token_holdings: Vec::new(),
             nft_program_ids: Vec::new(),
             seed_backed_up: false,
+            centralized_media_fetch_enabled: true,
+            allow_centralized_media_for_private_accounts: false,
+            logos_storage_api_url: None,
         };
         let data = serde_json::to_vec_pretty(&state).unwrap();
         fs::write(&bak_path, &data).unwrap();

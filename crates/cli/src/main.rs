@@ -288,6 +288,55 @@ enum NftAction {
         #[arg(long)]
         program: String,
     },
+    /// Logos Storage media pipeline and privacy policy controls
+    Media {
+        #[command(subcommand)]
+        action: NftMediaAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum NftMediaAction {
+    /// Inspect or update centralized media fetching policy, privacy disclosure, and Logos Storage API URL
+    Policy {
+        /// Enable or disable centralized HTTP/HTTPS media fetching for public accounts
+        #[arg(long)]
+        centralized: Option<bool>,
+        /// Explicitly allow centralized HTTP/HTTPS fetching for Private accounts (default: false)
+        #[arg(long)]
+        allow_private: Option<bool>,
+        /// Override local Logos Storage REST API base URL (empty string resets to default)
+        #[arg(long)]
+        storage_url: Option<String>,
+    },
+    /// Upload an NFT metadata JSON or media asset file (<= 16 MiB) to Logos Storage
+    Upload {
+        /// Path to the file to upload
+        file: PathBuf,
+        /// Optional MIME type override (inferred from extension if omitted)
+        #[arg(long)]
+        mime_type: Option<String>,
+        /// Do not announce the CID to the DHT or serve it to peers
+        #[arg(long)]
+        no_advertise: bool,
+    },
+    /// Resolve NFT metadata/media URI under active privacy policy and optionally copy cached media to --output
+    Fetch {
+        /// Metadata URI (logos://<cid>, cid:<cid>, https://..., or http://...)
+        uri: String,
+        /// Metadata standard ('simple' or 'expanded')
+        #[arg(long, default_value = "simple")]
+        standard: String,
+        /// Treat request as belonging to a Private account (blocks centralized HTTP unless explicitly opted in; enables Mix for Logos Storage)
+        #[arg(long)]
+        private: bool,
+        /// Optional output file path to copy resolved metadata JSON (or artwork via --asset)
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Copy resolved primary artwork instead of metadata JSON when --output is set
+        #[arg(long)]
+        asset: bool,
+    },
 }
 
 /// Auto-approval handler used when `--yes` is specified.
@@ -973,6 +1022,157 @@ pub async fn main() -> Result<()> {
                         }
                     }
                 }
+                NftAction::Media { action } => match action {
+                    NftMediaAction::Policy {
+                        centralized,
+                        allow_private,
+                        storage_url,
+                    } => {
+                        let current = engine
+                            .get_media_privacy_policy()
+                            .await
+                            .map_err(|e| anyhow::anyhow!("Read media policy error: {:?}", e))?;
+                        let policy = if centralized.is_some()
+                            || allow_private.is_some()
+                            || storage_url.is_some()
+                        {
+                            engine
+                                .set_media_privacy_policy(
+                                    centralized.unwrap_or(current.centralized_media_fetch_enabled),
+                                    allow_private.unwrap_or(
+                                        current.allow_centralized_media_for_private_accounts,
+                                    ),
+                                    storage_url.or(Some(current.logos_storage_api_url)),
+                                )
+                                .await
+                                .map_err(|e| {
+                                    anyhow::anyhow!("Update media policy error: {:?}", e)
+                                })?
+                        } else {
+                            current
+                        };
+
+                        println!("NFT Media Privacy Policy & Limits:");
+                        println!(
+                            "  Centralized media (public):  {}",
+                            if policy.centralized_media_fetch_enabled {
+                                "ENABLED"
+                            } else {
+                                "DISABLED"
+                            }
+                        );
+                        println!(
+                            "  Centralized media (private): {}",
+                            if policy.allow_centralized_media_for_private_accounts {
+                                "OPTED-IN"
+                            } else {
+                                "BLOCKED (default)"
+                            }
+                        );
+                        println!(
+                            "  Logos Storage API URL:       {}",
+                            policy.logos_storage_api_url
+                        );
+                        println!(
+                            "  Max Metadata JSON Limit:     {} bytes (1 MiB)",
+                            policy.max_metadata_bytes
+                        );
+                        println!(
+                            "  Max Media Asset Limit:       {} bytes (16 MiB)",
+                            policy.max_media_bytes
+                        );
+                        println!("  Disclosure: {}", policy.disclosure);
+                    }
+                    NftMediaAction::Upload {
+                        file,
+                        mime_type,
+                        no_advertise,
+                    } => {
+                        let res = engine
+                            .upload_nft_media(&file, mime_type.as_deref(), !no_advertise)
+                            .await
+                            .map_err(|e| anyhow::anyhow!("Logos Storage upload error: {:?}", e))?;
+                        println!("[✓] Uploaded to Logos Storage:");
+                        println!("  CID:        {}", res.cid);
+                        println!("  URI:        {}", res.uri);
+                        println!("  Size:       {} bytes", res.size_bytes);
+                        println!("  MIME Type:  {}", res.mime_type);
+                        println!("  Advertised: {}", res.advertised);
+                    }
+                    NftMediaAction::Fetch {
+                        uri,
+                        standard,
+                        private,
+                        output,
+                        asset,
+                    } => {
+                        let std_kind = match standard.trim().to_ascii_lowercase().as_str() {
+                            "simple" => sdk_engine::NftMetadataStandard::Simple,
+                            "expanded" => sdk_engine::NftMetadataStandard::Expanded,
+                            other => bail!(
+                                "Invalid standard '{}': expected 'simple' or 'expanded'",
+                                other
+                            ),
+                        };
+                        let resolved =
+                            engine
+                                .resolve_nft_metadata(&uri, std_kind, private)
+                                .await
+                                .map_err(|e| anyhow::anyhow!("Media fetch error: {:?}", e))?;
+                        println!("Status:          {}", resolved.status);
+                        println!(
+                            "Source:          {} (cache={})",
+                            resolved.source_kind, resolved.from_cache
+                        );
+                        if let Some(ref err) = resolved.error {
+                            println!("Detail:          {}", err);
+                        }
+                        if let Some(ref meta) = resolved.parsed_metadata {
+                            if let Some(ref name) = meta.name {
+                                println!("Name:            {}", name);
+                            }
+                            if let Some(ref desc) = meta.description {
+                                println!("Description:     {}", desc);
+                            }
+                            if let Some(ref img) = meta.image {
+                                println!("Image URI:       {}", img);
+                            }
+                            println!("Attributes:      {}", meta.attributes.len());
+                        }
+                        if let Some(ref img_st) = resolved.image_status {
+                            println!("Image Status:    {}", img_st);
+                        }
+                        if let Some(ref p) = resolved.metadata_cached_path {
+                            println!("Metadata Cache:  {}", p);
+                        }
+                        if let Some(ref p) = resolved.image_local_path {
+                            println!("Image Cache:     {}", p);
+                        }
+                        if let Some(out_path) = output {
+                            let src_path = if asset {
+                                resolved.image_local_path.as_deref()
+                            } else {
+                                resolved.metadata_cached_path.as_deref()
+                            };
+                            match src_path {
+                                Some(src) => {
+                                    std::fs::copy(src, &out_path).with_context(|| {
+                                        format!("Failed writing output to {}", out_path.display())
+                                    })?;
+                                    println!(
+                                        "[✓] Copied resolved payload to {}",
+                                        out_path.display()
+                                    );
+                                }
+                                None => bail!(
+                                    "No cached {} payload available to write (status={})",
+                                    if asset { "asset" } else { "metadata" },
+                                    resolved.status
+                                ),
+                            }
+                        }
+                    }
+                },
             }
         }
 

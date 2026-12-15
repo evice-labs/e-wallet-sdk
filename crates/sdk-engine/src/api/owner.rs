@@ -994,4 +994,164 @@ impl OwnerApi for SdkEngine {
         }
         Ok(tx_hashes)
     }
+
+    async fn get_media_privacy_policy(&self) -> SdkResult<MediaPrivacyPolicy> {
+        let store = self.store.lock().await;
+        let st = store.state();
+        Ok(MediaPrivacyPolicy::from_store_fields(
+            st.centralized_media_fetch_enabled,
+            st.allow_centralized_media_for_private_accounts,
+            st.logos_storage_api_url.as_deref(),
+        ))
+    }
+
+    async fn set_media_privacy_policy(
+        &self,
+        centralized_enabled: bool,
+        allow_for_private: bool,
+        logos_storage_api_url: Option<String>,
+    ) -> SdkResult<MediaPrivacyPolicy> {
+        let normalized_url =
+            crate::media::normalize_storage_api_url(logos_storage_api_url.as_deref())
+                .map_err(|e| SdkError::MediaError(e.to_string()))?;
+
+        let mut store = self.store.lock().await;
+        if store.state().locked {
+            return Err(SdkError::WalletLocked);
+        }
+        {
+            let st = store.state_mut();
+            st.centralized_media_fetch_enabled = centralized_enabled;
+            st.allow_centralized_media_for_private_accounts = allow_for_private;
+            st.logos_storage_api_url = normalized_url;
+        }
+        store.save().map_err(SdkError::Internal)?;
+
+        let st = store.state();
+        Ok(MediaPrivacyPolicy::from_store_fields(
+            st.centralized_media_fetch_enabled,
+            st.allow_centralized_media_for_private_accounts,
+            st.logos_storage_api_url.as_deref(),
+        ))
+    }
+
+    async fn resolve_nft_metadata(
+        &self,
+        uri: &str,
+        standard: crate::nft::NftMetadataStandard,
+        is_private_account: bool,
+    ) -> SdkResult<ResolvedNftMetadataView> {
+        let policy = {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+            let st = store.state();
+            MediaPrivacyPolicy::from_store_fields(
+                st.centralized_media_fetch_enabled,
+                st.allow_centralized_media_for_private_accounts,
+                st.logos_storage_api_url.as_deref(),
+            )
+        };
+        let data_dir = self
+            .config
+            .sdk_state_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        Ok(
+            crate::media::resolve_nft_metadata(
+                data_dir,
+                uri,
+                standard,
+                is_private_account,
+                &policy,
+            )
+            .await,
+        )
+    }
+
+    async fn upload_nft_media(
+        &self,
+        file_path: &std::path::Path,
+        mime_type: Option<&str>,
+        advertise: bool,
+    ) -> SdkResult<LogosStorageUploadResult> {
+        let storage_url = {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+            MediaPrivacyPolicy::from_store_fields(
+                store.state().centralized_media_fetch_enabled,
+                store.state().allow_centralized_media_for_private_accounts,
+                store.state().logos_storage_api_url.as_deref(),
+            )
+            .logos_storage_api_url
+        };
+        crate::media::upload_file_to_logos_storage(&storage_url, file_path, mime_type, advertise)
+            .await
+            .map_err(|e| SdkError::MediaError(e.to_string()))
+    }
+
+    async fn prepare_media_staging_path(
+        &self,
+        uri: &str,
+        media_kind: MediaKind,
+    ) -> SdkResult<std::path::PathBuf> {
+        {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+        let data_dir = self
+            .config
+            .sdk_state_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        crate::media::prepare_media_staging_path(data_dir, uri, media_kind)
+            .map_err(|e| SdkError::MediaError(e.to_string()))
+    }
+
+    async fn ingest_nft_media_file(
+        &self,
+        uri: &str,
+        media_kind: MediaKind,
+        staged_file_path: &std::path::Path,
+        mime_type: Option<&str>,
+        standard: crate::nft::NftMetadataStandard,
+        is_private_account: bool,
+    ) -> SdkResult<MediaIngestResult> {
+        let policy = {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+            let st = store.state();
+            MediaPrivacyPolicy::from_store_fields(
+                st.centralized_media_fetch_enabled,
+                st.allow_centralized_media_for_private_accounts,
+                st.logos_storage_api_url.as_deref(),
+            )
+        };
+        let data_dir = self
+            .config
+            .sdk_state_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        crate::media::ingest_staged_media_file(
+            crate::media::StagedMediaIngest {
+                data_dir,
+                raw_uri: uri,
+                media_kind,
+                staged_file_path,
+                mime_opt: mime_type,
+                standard,
+                is_private_account,
+            },
+            &policy,
+        )
+        .await
+        .map_err(|e| SdkError::MediaError(e.to_string()))
+    }
 }
