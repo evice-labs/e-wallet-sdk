@@ -10,6 +10,7 @@ pub mod decode;
 pub mod effects;
 pub mod error;
 pub mod identity;
+pub mod media;
 pub mod nft;
 pub mod pow;
 pub mod queue;
@@ -30,6 +31,11 @@ pub use client::prover_daemon::{
 pub use error::SdkError;
 pub use identity::{
     AttestationPayload, IdentityCommitment, IdentitySecret, RegistrationPayload, ScopedNullifier,
+};
+pub use media::{
+    CENTRALIZED_MEDIA_DISCLOSURE, DEFAULT_LOGOS_STORAGE_API_URL, LOGOS_STORAGE_DEFAULT_CHUNK_SIZE,
+    LogosStorageUploadResult, MAX_MEDIA_ASSET_BYTES, MAX_METADATA_JSON_BYTES, MediaIngestResult,
+    MediaKind, MediaPrivacyPolicy, NftAttribute, ParsedNftMetadataJson, ResolvedNftMetadataView,
 };
 pub use nft::{
     DEFAULT_NFT_PROGRAM_ID, NftCollectionView, NftHoldingKind, NftItemView, NftMetadataStandard,

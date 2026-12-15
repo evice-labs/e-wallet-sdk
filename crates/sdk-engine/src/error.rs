@@ -63,6 +63,8 @@ pub enum SdkError {
     DecodeError(String),
     #[error("program verification failed: {0}")]
     VerificationError(String),
+    #[error("media resolution failed: {0}")]
+    MediaError(String),
 
     // Generic
     #[error("internal error: {0}")]
