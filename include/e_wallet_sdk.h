@@ -276,6 +276,115 @@ char *e_wallet_prepare_identity_registration(struct FfiSdkEngine *engine,
                                              uint8_t threshold_k);
 
 /**
+ * Read the persisted NFT media privacy policy, Logos Storage endpoint, and payload size limits.
+ */
+char *e_wallet_get_media_privacy_policy(struct FfiSdkEngine *engine);
+
+/**
+ * Update and persist NFT media privacy settings and optional Logos Storage REST API URL.
+ */
+char *e_wallet_set_media_privacy_policy(struct FfiSdkEngine *engine,
+                                        bool centralized_enabled,
+                                        bool allow_for_private,
+                                        const char *logos_storage_url_opt);
+
+/**
+ * Resolve NFT metadata JSON and primary image under the active privacy policy.
+ */
+char *e_wallet_resolve_nft_metadata(struct FfiSdkEngine *engine,
+                                    const char *uri,
+                                    const char *standard_opt,
+                                    bool is_private_account);
+
+/**
+ * Upload a local metadata JSON or artwork file to Logos Storage (`<= 16 MiB`).
+ */
+char *e_wallet_upload_nft_media(struct FfiSdkEngine *engine,
+                                const char *file_path,
+                                const char *mime_type_opt,
+                                bool advertise);
+
+/**
+ * Prepare a deterministic local staging file path for Basecamp `storage_module.downloadToUrl`.
+ */
+char *e_wallet_prepare_media_staging_path(struct FfiSdkEngine *engine,
+                                          const char *uri,
+                                          const char *media_kind);
+
+/**
+ * Validate, parse (when metadata), and ingest a `storage_module`-staged file into the wallet cache.
+ */
+char *e_wallet_ingest_nft_media_file(struct FfiSdkEngine *engine,
+                                     const char *uri,
+                                     const char *media_kind,
+                                     const char *staged_file_path,
+                                     const char *mime_type_opt,
+                                     const char *standard_opt,
+                                     bool is_private_account);
+
+/**
+ * Register an additional LEZ v0.4 NFT program ID to track across wallet accounts.
+ */
+char *e_wallet_register_nft_program(struct FfiSdkEngine *engine, const char *program_id);
+
+/**
+ * List all NFT program IDs tracked by this wallet (includes the canonical LEZ v0.4 NFT program).
+ */
+char *e_wallet_list_nft_programs(struct FfiSdkEngine *engine);
+
+/**
+ * List all NFTs held by the wallet (or filtered to `account_id_opt`).
+ * Set `include_empty` to `true` to include unowned/initialized-but-empty NFT holding slots.
+ */
+char *e_wallet_list_all_nfts(struct FfiSdkEngine *engine,
+                             const char *account_id_opt,
+                             bool include_empty);
+
+/**
+ * List NFT holdings grouped by collection (`definition_id`).
+ */
+char *e_wallet_list_all_nft_collections(struct FfiSdkEngine *engine, const char *account_id_opt);
+
+/**
+ * Inspect a single NFT holding account (`account_id`) and resolve its collection metadata.
+ */
+char *e_wallet_get_nft_detail(struct FfiSdkEngine *engine,
+                              const char *account_id,
+                              const char *nft_program_id_opt);
+
+/**
+ * Propose an NFT transfer (`nft_core::Message::Transfer`).
+ *
+ * `to_account_or_keys` accepts Base58, `Public/...`, `Private/...`, `PublicKey/...`,
+ * `npk:vpk` private receive keys, or `.lez` names.
+ */
+char *e_wallet_propose_nft_transfer(struct FfiSdkEngine *engine,
+                                    const char *session_id,
+                                    const char *from_account,
+                                    const char *to_account_or_keys,
+                                    const char *nft_program_id_opt,
+                                    const char *definition_id_opt);
+
+/**
+ * Propose initializing an account's NFT holding slot (`nft_core::Message::InitializeHolding`).
+ */
+char *e_wallet_propose_nft_initialize_holding(struct FfiSdkEngine *engine,
+                                              const char *session_id,
+                                              const char *account_id,
+                                              const char *definition_id,
+                                              const char *nft_program_id_opt);
+
+/**
+ * Discover incoming unclaimed private NFT credits waiting in the publication mailbox.
+ */
+char *e_wallet_list_pending_nft_credits(struct FfiSdkEngine *engine);
+
+/**
+ * Claim all pending private NFT credits via `receive_pending_message`.
+ */
+char *e_wallet_claim_pending_nft_credits(struct FfiSdkEngine *engine);
+
+/**
  * Start EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/start`).
  */
 char *e_wallet_pow_start_mining(struct FfiSdkEngine *engine, uint32_t threads);
