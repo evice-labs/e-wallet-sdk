@@ -196,6 +196,7 @@ e-wallet-sdk/
 
 - **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 9 C-ABI FFI functions (`e_wallet_*nft*`), and `evice-wallet nft` CLI subcommands. See [docs/nft-wallet/README.md](docs/nft-wallet/README.md).
 - **Zero-Trusted-Setup Private Membership Proofs (`nft-membership/verifier`, `nft-membership/prover`, `programs/nft-gate-verifier`):** `GK-MultiTag` over Ristretto255 with hardware RISC0 SHA-256 precompile dispatch, single batched MSM verification (`7,243,349` cycles / `72.43%` of `MAX_GAS_EXEC` at `MAX_RING_SIZE = 16`, `3.035 ms` desktop proving), context nullifier replay resistance, consensus `ValidityWindows`, and monotonic epoch supersession verified 1:1 across native and RISC0 guest targets. See [membership-proof-spec.md](docs/nft-wallet/membership-proof-spec.md) and [benchmarks.md](docs/nft-wallet/benchmarks.md).
+- **Logos Storage Media Pipeline & Privacy-First Metadata Resolver (`sdk-engine/src/media.rs`, `store.rs`):** Supports `logos://` and `cid:` URIs via `logos-storage-nim` REST (`transport=mix&advertise=false` on Private accounts) and Basecamp `storage_module` staging/ingestion; `Simple`/`Expanded` metadata JSON parsing; isolated local cache (`metadata/`, `assets/`, `staging/`); `1 MiB` metadata JSON and `16 MiB` media asset caps; persisted `centralized_media_fetch_enabled` and `allow_centralized_media_for_private_accounts` (default `false`, blocking centralized HTTP with zero network requests on Private accounts unless explicitly opted in); 6 C-ABI FFI exports (`e_wallet_*media*` / `e_wallet_resolve_nft_metadata`); and `evice-wallet nft media {policy, upload, fetch}`.
 
 ## Quick Start
 
@@ -215,7 +216,7 @@ cd e-wallet-sdk
 
 # Using Just task runner
 just build            # Compile all workspace crates
-just test             # Run full workspace test suite (58 unit/integration tests + 1 ignored live sequencer test)
+just test             # Run full workspace unit and integration test suite
 just lint             # Check clippy lints with warnings as errors
 just header           # Generate C/C++ FFI header via cbindgen
 
@@ -352,6 +353,7 @@ Automated GitHub Actions workflows are configured in `.github/workflows/`:
 - **No Mandatory External Services:** All core wallet functions, key management, and transactions communicate solely with the user's configured LEZ sequencer node.
 - **Client-Side Cryptography:** All private key derivations, Argon2id computations, and transaction signings occur exclusively on the local machine.
 - **Explicit User Consent:** A dApp cannot sign transactions, read private balances, or mutate state without explicit, per-account user authorization.
+- **Privacy-Gated NFT Media Resolution:** Optional centralized HTTP/HTTPS NFT media fetches are policy-gated (blocked by default on Private accounts with zero network requests unless explicitly opted in), while decentralized Logos Storage fetches for Private accounts use `mix` transport without network advertising.
 
 ## Acknowledgments & Attribution
 

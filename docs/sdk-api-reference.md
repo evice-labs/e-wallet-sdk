@@ -1,7 +1,7 @@
 ## Evice Wallet SDK — API Reference Manual
 
 > **Target Audience:** dApp Developers, Core Module (`e_wallet_core`) Integrators, and Native Client Engineers.
-> For NFT Wallet & Private Collection Membership Proof APIs, see [docs/nft-wallet/README.md](nft-wallet/README.md).
+> For NFT Wallet, Logos Storage Media Pipeline & Private Collection Membership Proof APIs, see [docs/nft-wallet/README.md](nft-wallet/README.md).
 
 ## 1. Architectural Overview & API Surfaces
 
@@ -464,3 +464,4 @@ Errors returned inside `{"ok": false, "error": "..."}` adhere to the following c
 | **Name Resolution** | `NameResolutionError` | `.lez` domain is unregistered or expired. | Verify domain registration status on LNS. |
 | **TOCTOU Guard** | `IntentHashMismatch` | Transaction parameters were mutated between proposal and signing. | Reject request; regenerate fresh proposal. |
 | **Sequencer** | `SequencerRpcError` | Upstream LEZ sequencer node is unreachable or returned RPC error. | Verify local container via `just dev-health`. |
+| **Media / Storage** | `MediaError` | Invalid media URI, blocked centralized media policy, oversized payload (`>1 MiB` metadata / `>16 MiB` asset), or Logos Storage / HTTP fetch error. | Verify URI scheme, media privacy settings, payload size limits, or Logos Storage endpoint availability. |

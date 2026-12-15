@@ -24,7 +24,17 @@
   - Core Domain 10 (`registerNftProgram`, `listNftPrograms`, `listNfts`, `listNftCollections`, `getNftDetail`, `transferNft`, `initializeNftHolding`, `listPendingNftCredits`, `claimPendingNftCredits`).
   - QML `NftStore.qml`, `NftGalleryView.qml` (grouped-by-collection pills, item counts, metadata status badges, pending credit claim), `NftDetailModal.qml`, and `NftSetupModal.qml`.
 
-### 2. Private Collection Membership Proof & Deterministic Verifiers
+### 2. Logos Storage Media Pipeline & Privacy-First Metadata Resolver
+- **Rust SDK Media Pipeline (`crates/sdk-engine/src/media.rs`, `store.rs`):**
+  - Supports decentralized URIs (`logos://<cid>[/path]` and `cid:<cid>[/path]`) via `logos-storage-nim` REST (`POST /api/storage/v1/data`, `GET /api/storage/v1/data/{cid}/network/manifest`, `GET /api/storage/v1/data/{cid}/network/stream`) alongside Basecamp `storage_module` staging/ingestion (`prepare_media_staging_path`, `ingest_nft_media_file`).
+  - Parses both `Simple` and `Expanded` (`properties.files`) NFT JSON metadata documents with an isolated disk cache (`<data_dir>/media_cache/{metadata,assets,staging}`) keyed by canonical URI SHA-256 and magic-byte MIME allowlisting.
+  - Enforces strict hard-capped payload limits (**`1 MiB` / `1,048,576` bytes** for JSON metadata; **`16 MiB` / `16,777,216` bytes** for artwork/media assets) before upload and during streaming download, surfacing `payload_too_large` without truncating or crashing.
+  - **Privacy Enforcement:** Persisted `centralized_media_fetch_enabled` and `allow_centralized_media_for_private_accounts` (default `false`) in `SdkPersistentState`. Centralized HTTP/HTTPS hosts are strictly blocked with zero network requests for Private accounts unless explicitly opted in; decentralized Logos Storage fetches for Private accounts use `transport=mix&advertise=false`. When centralized fetching is disabled or blocked, NFTs always remain visible with collection name, token ID, and explicit status badges.
+- **C-ABI FFI, CLI & Basecamp Integration:**
+  - 6 C-ABI exports (`e_wallet_get_media_privacy_policy`, `e_wallet_set_media_privacy_policy`, `e_wallet_resolve_nft_metadata`, `e_wallet_upload_nft_media`, `e_wallet_prepare_media_staging_path`, `e_wallet_ingest_nft_media_file`) and CLI subcommands `evice-wallet nft media {policy, upload, fetch}`.
+  - Core Domain 11 (`e-wallet-core/src/wallet_storage.{h,cpp}`) and QML `LogosStorageBridge.qml` (`storage_module` IPC), `SettingsModal.qml` privacy toggles + explicit disclosure, and `NftGalleryView.qml` / `NftDetailModal.qml` artwork rendering & fallback status placeholders.
+
+### 3. Private Collection Membership Proof & Deterministic Verifiers
 - **Shared Deterministic Verifier (`crates/nft-membership/verifier`, `#![no_std]`):**
   - Single-source-of-truth verifier compiled identically to native host verification libraries and on-chain RISC0 zkVM guest programs (`riscv32im-risc0-zkvm-elf`), dispatching SHA-256 to `risc0_zkvm::sha::rust_crypto` inside the guest and batched `curve25519-dalek` Ristretto255 `VartimeMultiscalarMul` verification.
 - **Client Prover & Benchmark Harness (`crates/nft-membership/prover`, `membership_bench`):**
