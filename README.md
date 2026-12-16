@@ -194,8 +194,8 @@ e-wallet-sdk/
 
 #### 17. Native NFT Wallet & Private Membership Proofs (`nft/`, `nft-membership/`, `nft-gate-verifier`)
 
-- **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 9 C-ABI FFI functions (`e_wallet_*nft*`), and `evice-wallet nft` CLI subcommands. See [docs/nft-wallet/README.md](docs/nft-wallet/README.md).
-- **Zero-Trusted-Setup Private Membership Proofs (`nft-membership/verifier`, `nft-membership/prover`, `programs/nft-gate-verifier`):** `GK-MultiTag` over Ristretto255 with hardware RISC0 SHA-256 precompile dispatch, single batched MSM verification (`7,243,349` cycles / `72.43%` of `MAX_GAS_EXEC` at `MAX_RING_SIZE = 16`, `3.035 ms` desktop proving), context nullifier replay resistance, consensus `ValidityWindows`, and monotonic epoch supersession verified 1:1 across native and RISC0 guest targets. See [membership-proof-spec.md](docs/nft-wallet/membership-proof-spec.md) and [benchmarks.md](docs/nft-wallet/benchmarks.md).
+- **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 12 C-ABI FFI functions (`e_wallet_*nft*`), and `evice-wallet nft {list, collections, inspect, init-holding, transfer, claim-pending, register-program, member-key, prove, verify}` CLI subcommands. See [docs/nft-wallet/README.md](docs/nft-wallet/README.md).
+- **Zero-Trusted-Setup Private Membership Proofs (`nft-membership/verifier`, `nft-membership/prover`, `sdk-engine/src/nft/proof.rs`, `programs/nft-gate-verifier`):** `GK-MultiTag` over Ristretto255 with hardware RISC0 SHA-256 precompile dispatch, single batched MSM verification (`7,243,349` cycles / `72.43%` of `MAX_GAS_EXEC` at `MAX_RING_SIZE = 16`, `3.035 ms` desktop proving), context nullifier replay resistance, consensus `ValidityWindows`, monotonic epoch supersession in `SdkPersistentState`, and off-chain verification verified 1:1 across native and RISC0 guest targets. See [membership-proof-spec.md](docs/nft-wallet/membership-proof-spec.md) and [benchmarks.md](docs/nft-wallet/benchmarks.md).
 - **Logos Storage Media Pipeline & Privacy-First Metadata Resolver (`sdk-engine/src/media.rs`, `store.rs`):** Supports `logos://` and `cid:` URIs via `logos-storage-nim` REST (`transport=mix&advertise=false` on Private accounts) and Basecamp `storage_module` staging/ingestion; `Simple`/`Expanded` metadata JSON parsing; isolated local cache (`metadata/`, `assets/`, `staging/`); `1 MiB` metadata JSON and `16 MiB` media asset caps; persisted `centralized_media_fetch_enabled` and `allow_centralized_media_for_private_accounts` (default `false`, blocking centralized HTTP with zero network requests on Private accounts unless explicitly opted in); 6 C-ABI FFI exports (`e_wallet_*media*` / `e_wallet_resolve_nft_metadata`); and `evice-wallet nft media {policy, upload, fetch}`.
 
 ## Quick Start
@@ -291,6 +291,11 @@ cargo run --bin evice-wallet -- identity nullifier --scope "dao_voting_room"
 
 # Identity Accountability: Sign verifiable BIP-340 Schnorr attestation
 cargo run --bin evice-wallet -- identity attest --scope "dao_voting_room" --message "Vote YES on Proposal 42"
+
+# Private NFT Ownership Proofs: derive member key, generate GK-MultiTag proof, and verify off-chain
+cargo run --bin evice-wallet -- nft member-key --collection <DEFINITION_ID>
+cargo run --bin evice-wallet -- nft prove --collection <DEFINITION_ID> --context "community-gate" --output proof.json
+cargo run --bin evice-wallet -- nft verify --proof proof.json --context "community-gate" --collection <DEFINITION_ID> --current-block 120
 ```
 
 ### Prover Worker Daemon (`e-prover-daemon`)

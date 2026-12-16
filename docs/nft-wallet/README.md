@@ -37,7 +37,28 @@
 ### 3. Private Collection Membership Proof & Deterministic Verifiers
 - **Shared Deterministic Verifier (`crates/nft-membership/verifier`, `#![no_std]`):**
   - Single-source-of-truth verifier compiled identically to native host verification libraries and on-chain RISC0 zkVM guest programs (`riscv32im-risc0-zkvm-elf`), dispatching SHA-256 to `risc0_zkvm::sha::rust_crypto` inside the guest and batched `curve25519-dalek` Ristretto255 `VartimeMultiscalarMul` verification.
-- **Client Prover & Benchmark Harness (`crates/nft-membership/prover`, `membership_bench`):**
-  - Zeroized `MemberSecretKey` derivation, logarithmic-size `GK-MultiTag` proof generation (`1.2–3.0 ms`), and cross-target equivalence suite.
+  - Public off-chain entrypoints: `verify_offchain`, `verify_offchain_borsh`, `verify_membership_proof`, and `derive_context_id_from_label`.
+- **Client Prover, Monotonic Epoch Store & Benchmark Harness (`crates/nft-membership/prover`, `crates/sdk-engine/src/nft/proof.rs`):**
+  - Zeroized `MemberSecretKey` derivation (`LEZ_NFT_MEMBER_SK_V1`), logarithmic-size `GK-MultiTag` proof generation (`1.2–3.0 ms`), `OwnerApi` proof generation/verification (`derive_nft_membership_public_key`, `generate_collection_membership_proof`, `verify_nft_membership_proof`), atomic `nft_proof_epochs` / `nft_revoked_epoch_tags` persistence in `SdkPersistentState`, and 3 C-ABI FFI exports (`e_wallet_get_nft_membership_public_key`, `e_wallet_generate_nft_membership_proof`, `e_wallet_verify_nft_membership_proof`).
+  - CLI subcommands: `evice-wallet nft member-key --collection <id>`, `evice-wallet nft prove --collection <id> --context <ctx>`, and `evice-wallet nft verify --proof <file> --context <ctx>` (supporting passwordless offline verification via `--current-block`).
+  - Basecamp Core Domain 10 (`getNftMembershipPublicKey`, `generateNftMembershipProof`, `verifyNftMembershipProof`) and QML `NftProofModal.qml` (`Prove Ownership` + `Verify Off-Chain` tabs).
 - **On-Chain Verifier Program (`programs/nft-gate-verifier`, `programs/nft-gate-verifier/guest`):**
   - Stateful LEZ actor program maintaining anchored ring roots, context nullifiers, and monotonically superseded epoch tags, while enforcing LEZ consensus `ValidityWindows` (`anchor_block_id..expires_at_block`).
+  - Deployable via `lez-dispatcher deploy --bin ... --kind nft-gate --network <standalone|testnet>` (or `just deploy-nft-gate <network>`), recording `nft_gate_verifier_program_header` in `deployments.json`.
+
+## Off-Chain Verifier Parameters & State Snapshot Requirements
+
+Third-party applications calling `nft_membership_verifier::verify_offchain` (or `verify_offchain_borsh`) without submitting an on-chain transaction must supply:
+
+| Parameter / Snapshot Field | Source | Role & Validation |
+|---|---|---|
+| `proof` / `proof_borsh` | Wallet / prover output | `MembershipProof` (`GK-MultiTag`) bound to `PROTOCOL_VERSION = 1`; reveals only blinded ring commitments, `context_nullifier`, and epoch tags (never `AccountId`, token ID, or secret scalar). |
+| `expected_nft_program_id` | Application config | Pinned `[u8; 32]` LEZ NFT program ID (defaults to `DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w`). |
+| `expected_collection_id` | Application config | Pinned `[u8; 32]` collection `NftState::Definition` `AccountId`. |
+| `expected_context_id` | Application domain | 32-byte replay-resistance domain identifier (e.g. `derive_context_id_from_label("my-app-action-1")`). Cross-context reuse fails with `CONTEXT_MISMATCH`. |
+| `snapshot.anchor_block_id` | On-chain `GateState` or block header | LEZ block height where the anonymity ring was anchored; start of `[anchor_block_id, expires_at_block)`. |
+| `snapshot.current_block` | LEZ `getLastBlockId` (or trusted clock) | Current chain tip; rejects `< anchor_block_id` (`ANCHOR_UNAVAILABLE`) or `>= expires_at_block` (`PROOF_EXPIRED`, max span `7,200` blocks). |
+| `snapshot.ring_keys` | On-chain `GateState.member_keys` / anchored snapshot | Unique compressed Ristretto member keys (`1..=16` keys, `MAX_RING_SIZE = 16`). |
+| `snapshot.expected_set_root` | On-chain `GateState.set_root` | Expected SHA-256 `compute_collection_set_root(...)` digest checked against recomputed ring digest. |
+| `snapshot.used_context_nullifiers` | Application / `GateState` | Previously accepted `(context_id, context_nullifier)` pairs (`REPLAY_DETECTED`). |
+| `snapshot.revoked_epoch_tags` | Application / `GateState` / local wallet store | Published `prior_revocation_tags` from newer epochs (`PROOF_SUPERSEDED`). |
