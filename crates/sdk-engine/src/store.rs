@@ -51,6 +51,10 @@ pub struct SdkPersistentState {
     pub allow_centralized_media_for_private_accounts: bool,
     #[serde(default)]
     pub logos_storage_api_url: Option<String>,
+    #[serde(default)]
+    pub nft_proof_epochs: std::collections::BTreeMap<String, u64>,
+    #[serde(default)]
+    pub nft_revoked_epoch_tags: Vec<String>,
 }
 
 /// Atomic persistent store.
@@ -194,6 +198,8 @@ mod tests {
             centralized_media_fetch_enabled: true,
             allow_centralized_media_for_private_accounts: false,
             logos_storage_api_url: None,
+            nft_proof_epochs: std::collections::BTreeMap::new(),
+            nft_revoked_epoch_tags: Vec::new(),
         };
         let data = serde_json::to_vec_pretty(&state).unwrap();
         fs::write(&bak_path, &data).unwrap();

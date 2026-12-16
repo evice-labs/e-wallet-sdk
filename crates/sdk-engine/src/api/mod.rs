@@ -29,7 +29,9 @@ use crate::media::{
     ResolvedNftMetadataView,
 };
 use crate::nft::{
-    DefinitionLookup, NftCollectionView, NftItemView, PendingNftCreditView,
+    DEFAULT_PROOF_VALIDITY_BLOCKS, DefinitionLookup, GeneratedMembershipProof,
+    MembershipProofRequest, MembershipPublicKeyView, MembershipVerificationOutcome,
+    NftCollectionView, NftItemView, PendingNftCreditView, VerifyMembershipProofRequest,
     build_nft_item_from_states, decode_nft_state, default_nft_program_id,
     discover_pending_nft_credits, execute_nft_initialize_holding, execute_nft_transfer,
     group_nfts_by_collection, validate_transferable_holding,
@@ -518,6 +520,22 @@ pub trait OwnerApi {
         standard: crate::nft::NftMetadataStandard,
         is_private_account: bool,
     ) -> impl std::future::Future<Output = SdkResult<MediaIngestResult>> + Send;
+
+    fn derive_nft_membership_public_key(
+        &self,
+        collection_id: AccountId,
+        nft_program_id: Option<AccountId>,
+    ) -> impl std::future::Future<Output = SdkResult<MembershipPublicKeyView>> + Send;
+
+    fn generate_collection_membership_proof(
+        &self,
+        req: MembershipProofRequest,
+    ) -> impl std::future::Future<Output = SdkResult<GeneratedMembershipProof>> + Send;
+
+    fn verify_nft_membership_proof(
+        &self,
+        req: VerifyMembershipProofRequest,
+    ) -> impl std::future::Future<Output = SdkResult<MembershipVerificationOutcome>> + Send;
 }
 
 mod dapp;
