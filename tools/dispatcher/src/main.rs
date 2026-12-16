@@ -18,6 +18,8 @@ use wallet::{
 pub struct NetworkDeployment {
     pub sequencer_rpc: String,
     pub testimonial_program_header: Option<String>,
+    #[serde(default)]
+    pub nft_gate_verifier_program_header: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -25,6 +27,8 @@ pub struct DeploymentsConfig {
     pub network: String,
     pub sequencer_rpc: String,
     pub testimonial_program_header: Option<String>,
+    #[serde(default)]
+    pub nft_gate_verifier_program_header: Option<String>,
     #[serde(default)]
     pub networks: HashMap<String, NetworkDeployment>,
 }
@@ -37,6 +41,7 @@ impl Default for DeploymentsConfig {
             NetworkDeployment {
                 sequencer_rpc: "http://127.0.0.1:3040".into(),
                 testimonial_program_header: None,
+                nft_gate_verifier_program_header: None,
             },
         );
         networks.insert(
@@ -44,12 +49,14 @@ impl Default for DeploymentsConfig {
             NetworkDeployment {
                 sequencer_rpc: "https://testnet.lez.logos.co".into(),
                 testimonial_program_header: None,
+                nft_gate_verifier_program_header: None,
             },
         );
         Self {
             network: "standalone".into(),
             sequencer_rpc: "http://127.0.0.1:3040".into(),
             testimonial_program_header: None,
+            nft_gate_verifier_program_header: None,
             networks,
         }
     }
@@ -182,12 +189,25 @@ struct Cli {
     command: Commands,
 }
 
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+enum DeployKind {
+    Testimonial,
+    NftGate,
+}
+
 #[derive(Subcommand, Debug)]
 enum Commands {
     /// Deploy a compiled program ELF/binary to LEZ via ProgramLoader
     Deploy {
         #[arg(long, help = "Path to compiled program ELF or binary")]
         bin: String,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = DeployKind::Testimonial,
+            help = "Deployment slot to record in deployments.json"
+        )]
+        kind: DeployKind,
         #[arg(
             long,
             help = "Payer account address (defaults to first public account in wallet)"
@@ -266,9 +286,16 @@ async fn main() -> Result<()> {
                 println!("║ Active Network:   {:<38} ║", deployments.network);
                 println!("║ Sequencer RPC:    {:<38} ║", deployments.sequencer_rpc);
                 println!(
-                    "║ Program Header:   {:<38} ║",
+                    "║ Testimonial Header: {:<36} ║",
                     deployments
                         .testimonial_program_header
+                        .as_deref()
+                        .unwrap_or("Not Deployed (null)")
+                );
+                println!(
+                    "║ NFT Gate Header:    {:<36} ║",
+                    deployments
+                        .nft_gate_verifier_program_header
                         .as_deref()
                         .unwrap_or("Not Deployed (null)")
                 );
@@ -279,6 +306,7 @@ async fn main() -> Result<()> {
 
         Commands::Deploy {
             bin,
+            kind,
             payer,
             network,
         } => {
@@ -327,10 +355,24 @@ async fn main() -> Result<()> {
             println!("    Program Header Account ID: {}", header_str);
 
             if let Some(entry) = deployments.networks.get_mut(&network) {
-                entry.testimonial_program_header = Some(header_str.clone());
+                match kind {
+                    DeployKind::Testimonial => {
+                        entry.testimonial_program_header = Some(header_str.clone());
+                    }
+                    DeployKind::NftGate => {
+                        entry.nft_gate_verifier_program_header = Some(header_str.clone());
+                    }
+                }
             }
             if deployments.network == network {
-                deployments.testimonial_program_header = Some(header_str);
+                match kind {
+                    DeployKind::Testimonial => {
+                        deployments.testimonial_program_header = Some(header_str);
+                    }
+                    DeployKind::NftGate => {
+                        deployments.nft_gate_verifier_program_header = Some(header_str);
+                    }
+                }
             }
             save_deployments(&deployments)?;
             println!("[✓] Updated deployments.json for network '{}'", network);

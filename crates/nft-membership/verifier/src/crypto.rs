@@ -17,6 +17,13 @@ const DLEQ_CHAL_DOMAIN: &[u8] = b"LEZ_NFT_DLEQ_CHAL_V1";
 const TRANSCRIPT_DOMAIN: &[u8] = b"LEZ_NFT_GK_TRANSCRIPT_V1";
 const GK_CHAL_DOMAIN: &[u8] = b"LEZ_NFT_GK_CHAL_V1";
 const BATCH_CHAL_DOMAIN: &[u8] = b"LEZ_NFT_GK_BATCH_V1";
+const CONTEXT_LABEL_DOMAIN: &[u8] = b"LEZ_NFT_CONTEXT_LABEL_V1";
+
+/// Deterministically maps a human-readable UTF-8 gating context label into a 32-byte `context_id`.
+#[must_use]
+pub fn derive_context_id_from_label(label: &str) -> [u8; 32] {
+    sha256_chunks(&[CONTEXT_LABEL_DOMAIN, label.as_bytes()])
+}
 
 /// Computes SHA-256 over arbitrary byte chunks, automatically dispatching to the
 /// hardware-accelerated RISC0 zkVM SHA-256 precompile inside `target_os = "zkvm"`.

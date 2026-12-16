@@ -2,14 +2,17 @@
   "network": "testnet",
   "sequencer_rpc": "https://testnet.lez.logos.co",
   "testimonial_program_header": "Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak",
+  "nft_gate_verifier_program_header": null,
   "networks": {
     "standalone": {
       "sequencer_rpc": "http://127.0.0.1:3040",
-      "testimonial_program_header": null
+      "testimonial_program_header": null,
+      "nft_gate_verifier_program_header": null
     },
     "testnet": {
       "sequencer_rpc": "https://testnet.lez.logos.co",
-      "testimonial_program_header": "Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak"
+      "testimonial_program_header": "Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak",
+      "nft_gate_verifier_program_header": null
     }
   }
 }
