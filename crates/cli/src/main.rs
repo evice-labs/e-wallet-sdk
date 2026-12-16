@@ -293,6 +293,59 @@ enum NftAction {
         #[command(subcommand)]
         action: NftMediaAction,
     },
+    /// Derive blinded public membership key (`P = x * G`) and current proof epoch for a collection
+    MemberKey {
+        #[arg(long)]
+        collection: String,
+        #[arg(long)]
+        program: Option<String>,
+    },
+    /// Generate a zero-knowledge private collection membership proof (`GK-MultiTag`)
+    Prove {
+        #[arg(long)]
+        collection: String,
+        #[arg(long)]
+        context: String,
+        #[arg(long)]
+        validity_blocks: Option<u64>,
+        #[arg(long)]
+        program: Option<String>,
+        #[arg(long)]
+        gate_account: Option<String>,
+        #[arg(long)]
+        gate_program: Option<String>,
+        #[arg(long = "ring-key")]
+        ring_keys: Vec<String>,
+        #[arg(long)]
+        anchor_block: Option<u64>,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Verify a private collection membership proof off-chain (or against an on-chain gate snapshot)
+    Verify {
+        #[arg(long)]
+        proof: PathBuf,
+        #[arg(long)]
+        context: String,
+        #[arg(long)]
+        collection: Option<String>,
+        #[arg(long)]
+        program: Option<String>,
+        #[arg(long)]
+        gate_account: Option<String>,
+        #[arg(long)]
+        gate_program: Option<String>,
+        #[arg(long)]
+        current_block: Option<u64>,
+        #[arg(long)]
+        anchor_block: Option<u64>,
+        #[arg(long = "revoked-tag")]
+        revoked_tags: Vec<String>,
+        #[arg(long = "used-nullifier")]
+        used_nullifiers: Vec<String>,
+        #[arg(long)]
+        local_revocations: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -855,6 +908,125 @@ pub async fn main() -> Result<()> {
         }
 
         Commands::Nft { action } => {
+            if let NftAction::Verify {
+                proof,
+                context,
+                collection,
+                program,
+                gate_account,
+                gate_program,
+                current_block,
+                anchor_block,
+                revoked_tags,
+                used_nullifiers,
+                local_revocations,
+            } = action
+            {
+                let payload = std::fs::read_to_string(&proof).with_context(|| {
+                    format!("Failed reading membership proof file {}", proof.display())
+                })?;
+
+                let collection_id = if let Some(col_str) = collection {
+                    AccountId::from_str(col_str.trim()).map_err(|e| {
+                        anyhow::anyhow!("Invalid collection ID '{}': {:?}", col_str, e)
+                    })?
+                } else {
+                    let parsed: serde_json::Value = serde_json::from_str(payload.trim())
+                        .context("Failed parsing proof JSON while inferring collection_id; pass --collection explicitly")?;
+                    let raw_col = parsed
+                        .get("collection_id")
+                        .and_then(|v| v.as_str())
+                        .context(
+                            "Missing collection_id in proof payload; pass --collection <id>",
+                        )?;
+                    println!(
+                        "Note: inferring expected collection_id '{}' from proof payload (pass --collection to pin explicitly).",
+                        raw_col
+                    );
+                    AccountId::from_str(raw_col)
+                        .map_err(|e| anyhow::anyhow!("Invalid collection_id in proof: {:?}", e))?
+                };
+
+                let expected_nft_program_id = match program {
+                    Some(ref p) => Some(
+                        AccountId::from_str(p.trim())
+                            .map_err(|e| anyhow::anyhow!("Invalid program ID: {:?}", e))?,
+                    ),
+                    None => None,
+                };
+                let gate_account_id = match gate_account {
+                    Some(ref g) => Some(
+                        AccountId::from_str(g.trim())
+                            .map_err(|e| anyhow::anyhow!("Invalid gate account ID: {:?}", e))?,
+                    ),
+                    None => None,
+                };
+                let gate_program_id = match gate_program {
+                    Some(ref p) => Some(
+                        AccountId::from_str(p.trim())
+                            .map_err(|e| anyhow::anyhow!("Invalid gate program ID: {:?}", e))?,
+                    ),
+                    None => None,
+                };
+
+                let mut parsed_nullifiers = Vec::with_capacity(used_nullifiers.len());
+                for item in &used_nullifiers {
+                    let (ctx_part, nul_part) = item.split_once(':').with_context(|| {
+                        format!(
+                            "Invalid --used-nullifier '{}' (expected '<context_hex_or_label>:<nullifier_hex>')",
+                            item
+                        )
+                    })?;
+                    parsed_nullifiers.push((ctx_part.to_string(), nul_part.to_string()));
+                }
+
+                let req = sdk_engine::VerifyMembershipProofRequest {
+                    proof_payload: payload,
+                    expected_collection_id: collection_id,
+                    expected_context: context,
+                    expected_nft_program_id,
+                    gate_account_id,
+                    gate_program_id,
+                    anchor_block_id: anchor_block,
+                    current_block,
+                    ring_keys_hex: None,
+                    expected_set_root_hex: None,
+                    used_context_nullifiers_hex: parsed_nullifiers,
+                    revoked_epoch_tags_hex: revoked_tags,
+                    include_local_revocations: local_revocations,
+                };
+
+                let outcome = if current_block.is_some()
+                    && req.gate_account_id.is_none()
+                    && !req.include_local_revocations
+                {
+                    sdk_engine::verify_nft_proof_offchain(&req, &[])
+                        .map_err(|e| anyhow::anyhow!("Verification error: {:?}", e))?
+                } else {
+                    ensure_wallet_exists(&data_dir)?;
+                    let pw = get_password(&cli.password, "Enter wallet password")?;
+                    let engine = init_or_open_engine(&data_dir, &pw, handler)?;
+                    engine
+                        .verify_nft_membership_proof(req)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Verification error: {:?}", e))?
+                };
+
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&outcome)
+                        .context("Failed serializing verification outcome")?
+                );
+                if !outcome.valid {
+                    bail!(
+                        "Membership proof verification rejected ({}): {}",
+                        outcome.code,
+                        outcome.message
+                    );
+                }
+                return Ok(());
+            }
+
             ensure_wallet_exists(&data_dir)?;
             let pw = get_password(&cli.password, "Enter wallet password")?;
             let engine = init_or_open_engine(&data_dir, &pw, handler)?;
@@ -1173,6 +1345,113 @@ pub async fn main() -> Result<()> {
                         }
                     }
                 },
+                NftAction::MemberKey {
+                    collection,
+                    program,
+                } => {
+                    let col_id = AccountId::from_str(collection.trim()).map_err(|e| {
+                        anyhow::anyhow!("Invalid collection ID '{}': {:?}", collection, e)
+                    })?;
+                    let prog_opt = match program {
+                        Some(ref p) => Some(
+                            AccountId::from_str(p.trim())
+                                .map_err(|e| anyhow::anyhow!("Invalid program ID: {:?}", e))?,
+                        ),
+                        None => None,
+                    };
+                    let view = engine
+                        .derive_nft_membership_public_key(col_id, prog_opt)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Derive member key error: {:?}", e))?;
+                    println!("Collection:        {}", view.collection_id);
+                    println!("NFT Program:       {}", view.nft_program_id);
+                    println!("Member Public Key: {}", view.member_public_key_hex);
+                    println!("Current Epoch:     {}", view.current_epoch);
+                }
+                NftAction::Prove {
+                    collection,
+                    context,
+                    validity_blocks,
+                    program,
+                    gate_account,
+                    gate_program,
+                    ring_keys,
+                    anchor_block,
+                    output,
+                } => {
+                    let col_id = AccountId::from_str(collection.trim()).map_err(|e| {
+                        anyhow::anyhow!("Invalid collection ID '{}': {:?}", collection, e)
+                    })?;
+                    let prog_opt = match program {
+                        Some(ref p) => Some(
+                            AccountId::from_str(p.trim())
+                                .map_err(|e| anyhow::anyhow!("Invalid program ID: {:?}", e))?,
+                        ),
+                        None => None,
+                    };
+                    let gate_account_id = match gate_account {
+                        Some(ref g) => Some(
+                            AccountId::from_str(g.trim())
+                                .map_err(|e| anyhow::anyhow!("Invalid gate account ID: {:?}", e))?,
+                        ),
+                        None => None,
+                    };
+                    let gate_program_id = match gate_program {
+                        Some(ref p) => Some(
+                            AccountId::from_str(p.trim())
+                                .map_err(|e| anyhow::anyhow!("Invalid gate program ID: {:?}", e))?,
+                        ),
+                        None => None,
+                    };
+
+                    let proof_bundle = engine
+                        .generate_collection_membership_proof(sdk_engine::MembershipProofRequest {
+                            collection_id: col_id,
+                            context,
+                            nft_program_id: prog_opt,
+                            validity_blocks,
+                            gate_account_id,
+                            gate_program_id,
+                            ring_keys_hex: ring_keys,
+                            anchor_block_id: anchor_block,
+                        })
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Generate proof error: {:?}", e))?;
+
+                    let pretty = serde_json::to_string_pretty(&proof_bundle)
+                        .context("Failed serializing generated proof")?;
+                    if let Some(out_path) = output {
+                        std::fs::write(&out_path, &pretty).with_context(|| {
+                            format!("Failed writing proof to {}", out_path.display())
+                        })?;
+                        println!(
+                            "[✓] Saved private membership proof to {}",
+                            out_path.display()
+                        );
+                        println!("  Collection:        {}", proof_bundle.collection_id);
+                        println!("  Context ID:        {}", proof_bundle.context_id_hex);
+                        println!("  Epoch:             {}", proof_bundle.epoch);
+                        println!(
+                            "  Validity Blocks:   {}..{}",
+                            proof_bundle.anchor_block_id, proof_bundle.expires_at_block
+                        );
+                        println!(
+                            "  Context Nullifier: {}",
+                            proof_bundle.context_nullifier_hex
+                        );
+                        println!(
+                            "  Proof Size:        {} bytes",
+                            proof_bundle.proof_size_bytes
+                        );
+                        println!(
+                            "  Proving Time:      {:.3} ms",
+                            proof_bundle.proving_time_ms
+                        );
+                    } else {
+                        println!("{}", pretty);
+                    }
+                }
+                NftAction::Verify { .. } => unreachable!("handled before wallet unlock"),
             }
         }
 

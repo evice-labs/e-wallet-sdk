@@ -815,4 +815,201 @@ mod tests {
         unsafe { e_wallet_engine_free(engine) };
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
+
+    #[test]
+    fn test_ffi_nft_membership_proof_errors_and_verification() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("test_e_wallet_proof_ffi_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let path_str = CString::new(tmp_dir.to_str().unwrap()).unwrap();
+
+        let engine = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
+        assert!(!engine.is_null());
+
+        let pass_str = CString::new("proofpass123").unwrap();
+        let create_json =
+            read_and_free_json(unsafe { e_wallet_create_wallet(engine, pass_str.as_ptr()) });
+        assert_eq!(create_json["ok"], true);
+
+        let col_id = AccountId::new([0x22_u8; 32]).to_string();
+        let c_col = CString::new(col_id.as_str()).unwrap();
+        let c_ctx = CString::new("ffi-token-gate").unwrap();
+
+        // Generating proof without holding any NFT in collection must return NOT_A_MEMBER.
+        let gen_err = read_and_free_json(unsafe {
+            e_wallet_generate_nft_membership_proof(
+                engine,
+                c_col.as_ptr(),
+                c_ctx.as_ptr(),
+                1200,
+                std::ptr::null(),
+            )
+        });
+        assert_eq!(gen_err["ok"], false);
+        assert_eq!(gen_err["code"], "NOT_A_MEMBER");
+
+        // Verifying malformed payload must return MALFORMED_PROOF deterministically.
+        let c_malformed = CString::new("not-valid-json-or-borsh").unwrap();
+        let c_opts = CString::new(r#"{"current_block": 150}"#).unwrap();
+        let mal_res = read_and_free_json(unsafe {
+            e_wallet_verify_nft_membership_proof(
+                engine,
+                c_malformed.as_ptr(),
+                c_col.as_ptr(),
+                c_ctx.as_ptr(),
+                c_opts.as_ptr(),
+            )
+        });
+        assert_eq!(mal_res["ok"], true);
+        assert_eq!(mal_res["valid"], false);
+        assert_eq!(mal_res["code"], "MALFORMED_PROOF");
+
+        // Construct a real GK-MultiTag proof and verify VALID, CONTEXT_MISMATCH, PROOF_EXPIRED,
+        // PROOF_SUPERSEDED, and INVALID_PROOF cleanly through FFI.
+        let nft_prog = AccountId::from_str(sdk_engine::DEFAULT_NFT_PROGRAM_ID).unwrap();
+        let col_acc = AccountId::from_str(&col_id).unwrap();
+        let (ctx_bytes, _) = sdk_engine::nft::proof::parse_context_id("ffi-token-gate").unwrap();
+        let sk = nft_membership_prover::MemberSecretKey::derive(
+            &[0x11_u8; 32],
+            nft_prog.value(),
+            col_acc.value(),
+            &[0x33_u8; 32],
+        )
+        .unwrap();
+        let ring = vec![sk.public_key_bytes()];
+        let mut rng = rand::rngs::OsRng;
+        let proof_e0 = nft_membership_prover::generate_membership_proof(
+            &nft_membership_prover::ProveInput {
+                secret_key: &sk,
+                nft_program_id: *nft_prog.value(),
+                collection_id: *col_acc.value(),
+                anchor_block_id: 100,
+                expires_at_block: 500,
+                context_id: ctx_bytes,
+                epoch: 0,
+                revocation_depth: 0,
+                ring_keys: &ring,
+            },
+            &mut rng,
+        )
+        .unwrap();
+        let proof_e1 = nft_membership_prover::generate_membership_proof(
+            &nft_membership_prover::ProveInput {
+                secret_key: &sk,
+                nft_program_id: *nft_prog.value(),
+                collection_id: *col_acc.value(),
+                anchor_block_id: 100,
+                expires_at_block: 500,
+                context_id: ctx_bytes,
+                epoch: 1,
+                revocation_depth: 1,
+                ring_keys: &ring,
+            },
+            &mut rng,
+        )
+        .unwrap();
+
+        let bundle = sdk_engine::GeneratedMembershipProof {
+            protocol: "Wallez-NFT-Membership-v1".into(),
+            scheme: "GK-MultiTag (Ristretto255 + SHA-256)".into(),
+            nft_program_id: nft_prog,
+            collection_id: col_acc,
+            context_label: Some("ffi-token-gate".into()),
+            context_id_hex: hex::encode(ctx_bytes),
+            anchor_block_id: 100,
+            expires_at_block: 500,
+            epoch: 0,
+            set_root_hex: hex::encode(proof_e0.public_inputs.set_root),
+            context_nullifier_hex: hex::encode(proof_e0.context_nullifier),
+            current_epoch_tag_hex: hex::encode(proof_e0.current_epoch_tag),
+            prior_revocation_tags_hex: Vec::new(),
+            ring_size: 1,
+            ring_keys_hex: vec![hex::encode(sk.public_key_bytes())],
+            proof_size_bytes: 0,
+            proving_time_ms: 0.0,
+            proof_borsh_hex: String::new(),
+            proof: proof_e0.clone(),
+        };
+        let c_bundle = CString::new(serde_json::to_string(&bundle).unwrap()).unwrap();
+
+        // VALID
+        let ok_res = read_and_free_json(unsafe {
+            e_wallet_verify_nft_membership_proof(
+                engine,
+                c_bundle.as_ptr(),
+                c_col.as_ptr(),
+                c_ctx.as_ptr(),
+                c_opts.as_ptr(),
+            )
+        });
+        assert_eq!(ok_res["ok"], true);
+        assert_eq!(ok_res["valid"], true);
+        assert_eq!(ok_res["code"], "VALID");
+
+        // CONTEXT_MISMATCH
+        let c_other_ctx = CString::new("other-context").unwrap();
+        let ctx_err = read_and_free_json(unsafe {
+            e_wallet_verify_nft_membership_proof(
+                engine,
+                c_bundle.as_ptr(),
+                c_col.as_ptr(),
+                c_other_ctx.as_ptr(),
+                c_opts.as_ptr(),
+            )
+        });
+        assert_eq!(ctx_err["valid"], false);
+        assert_eq!(ctx_err["code"], "CONTEXT_MISMATCH");
+
+        // PROOF_EXPIRED
+        let c_exp_opts = CString::new(r#"{"current_block": 500}"#).unwrap();
+        let exp_err = read_and_free_json(unsafe {
+            e_wallet_verify_nft_membership_proof(
+                engine,
+                c_bundle.as_ptr(),
+                c_col.as_ptr(),
+                c_ctx.as_ptr(),
+                c_exp_opts.as_ptr(),
+            )
+        });
+        assert_eq!(exp_err["valid"], false);
+        assert_eq!(exp_err["code"], "PROOF_EXPIRED");
+
+        // PROOF_SUPERSEDED
+        let sup_opts_json = serde_json::json!({
+            "current_block": 150,
+            "revoked_epoch_tags_hex": [hex::encode(proof_e1.prior_revocation_tags[0])]
+        })
+        .to_string();
+        let c_sup_opts = CString::new(sup_opts_json).unwrap();
+        let sup_err = read_and_free_json(unsafe {
+            e_wallet_verify_nft_membership_proof(
+                engine,
+                c_bundle.as_ptr(),
+                c_col.as_ptr(),
+                c_ctx.as_ptr(),
+                c_sup_opts.as_ptr(),
+            )
+        });
+        assert_eq!(sup_err["valid"], false);
+        assert_eq!(sup_err["code"], "PROOF_SUPERSEDED");
+
+        // INVALID_PROOF (tampered scalar)
+        let mut tampered_bundle = bundle;
+        tampered_bundle.proof.zd[0] ^= 0x01;
+        let c_tampered = CString::new(serde_json::to_string(&tampered_bundle).unwrap()).unwrap();
+        let inv_err = read_and_free_json(unsafe {
+            e_wallet_verify_nft_membership_proof(
+                engine,
+                c_tampered.as_ptr(),
+                c_col.as_ptr(),
+                c_ctx.as_ptr(),
+                c_opts.as_ptr(),
+            )
+        });
+        assert_eq!(inv_err["valid"], false);
+        assert_eq!(inv_err["code"], "INVALID_PROOF");
+
+        unsafe { e_wallet_engine_free(engine) };
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
 }
