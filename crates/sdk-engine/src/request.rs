@@ -73,6 +73,15 @@ pub struct PubTxMention {
     pub authorizes: bool,
 }
 
+/// Scope of an NFT transfer approval prompt (distinguishes single asset vs collection-wide authority).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NftTransferScope {
+    #[default]
+    SingleAsset,
+    CollectionWide,
+}
+
 /// The kind of operation a request represents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum RequestKind {
@@ -93,11 +102,21 @@ pub enum RequestKind {
         nft_program_id: AccountId,
         definition_id: AccountId,
         holding_kind: String,
+        #[serde(default)]
+        scope: NftTransferScope,
     },
     NftInitializeHolding {
         account: AccountId,
         nft_program_id: AccountId,
         definition_id: AccountId,
+    },
+    NftMembershipProof {
+        collection_id: AccountId,
+        context: String,
+        nft_program_id: AccountId,
+        validity_blocks: u64,
+        gate_account_id: Option<AccountId>,
+        gate_program_id: Option<AccountId>,
     },
     GenericCall {
         mentions: Vec<AccountId>,
@@ -128,6 +147,7 @@ pub enum RequestStatus {
     Rejected,
     Submitted { tx_hash: HashType },
     Confirmed { tx_hash: HashType, block_id: u64 },
+    ProofReady { proof_json: String },
     Failed { reason: String },
     Cancelled,
     TimedOut,
