@@ -14,6 +14,9 @@ common.workspace = true
 sequencer_service_rpc.workspace = true
 bridge_core = { workspace = true, features = ["host"] }
 nft_core.workspace = true
+nft-membership-verifier = { workspace = true, features = ["std"] }
+nft-membership-prover.workspace = true
+nft-gate-verifier.workspace = true
 lezreg-sdk.workspace = true
 
 # Third-party

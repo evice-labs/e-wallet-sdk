@@ -100,10 +100,19 @@ impl SdkEngine {
         wallet: &WalletCore<TestnetSequencerClient>,
     ) -> Option<crate::identity::IdentitySecret> {
         let key_chain = wallet.storage().key_chain();
-        let first_pub_id = key_chain.public_account_ids().next().map(|(id, _)| id)?;
-        let secret = key_chain.pub_account_secret(first_pub_id)?;
-        let key_bytes = serde_json::to_vec(secret).ok()?;
-        Some(crate::identity::derive_identity_secret(&key_bytes))
+        if let Some((first_pub_id, _)) = key_chain.public_account_ids().next()
+            && let Some(secret) = key_chain.pub_account_secret(first_pub_id)
+            && let Ok(key_bytes) = serde_json::to_vec(secret)
+        {
+            return Some(crate::identity::derive_identity_secret(&key_bytes));
+        }
+        if let Some((first_priv_id, _)) = key_chain.private_account_ids().next()
+            && let Some(managed) = key_chain.managed_private_account(first_priv_id)
+            && let Ok(key_bytes) = serde_json::to_vec(&managed.keys)
+        {
+            return Some(crate::identity::derive_identity_secret(&key_bytes));
+        }
+        None
     }
 
     pub(super) async fn resolve_destination(&self, input: &str) -> SdkResult<AccountId> {

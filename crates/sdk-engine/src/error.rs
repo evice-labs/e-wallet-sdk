@@ -65,6 +65,8 @@ pub enum SdkError {
     VerificationError(String),
     #[error("media resolution failed: {0}")]
     MediaError(String),
+    #[error("membership proof error ({code}): {message}")]
+    ProofError { code: String, message: String },
 
     // Generic
     #[error("internal error: {0}")]

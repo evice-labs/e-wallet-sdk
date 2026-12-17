@@ -266,7 +266,7 @@ mod tests {
     use nft_membership_prover::{MemberSecretKey, ProveInput, generate_membership_proof};
     use nft_membership_verifier::{
         VerificationRequest, VerificationSnapshot, compute_collection_set_root,
-        verify_membership_proof,
+        verify_membership_proof, verify_offchain, verify_offchain_borsh,
     };
     use rand::{RngCore, SeedableRng, rngs::StdRng};
 
@@ -395,5 +395,375 @@ mod tests {
             replay_err,
             GateError::Verification(VerifyError::ReplayDetected)
         );
+    }
+
+    #[test]
+    fn cross_verifier_equivalence_matrix_matches_offchain_exactly() {
+        let mut rng = StdRng::seed_from_u64(9001);
+        let nft_program_id = [0x11_u8; 32];
+        let collection_id = [0x22_u8; 32];
+        let context_a = [0x33_u8; 32];
+        let context_b = [0x99_u8; 32];
+        let submission_id = [0x44_u8; 32];
+
+        let mut ring = Vec::new();
+        let mut sk_opt = None;
+        for i in 0..8 {
+            let mut root = [0_u8; 32];
+            rng.fill_bytes(&mut root);
+            let mut salt = [0_u8; 32];
+            salt[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            let sk =
+                MemberSecretKey::derive(&root, &nft_program_id, &collection_id, &salt).unwrap();
+            ring.push(sk.public_key_bytes());
+            if i == 3 {
+                sk_opt = Some(sk);
+            }
+        }
+        let sk = sk_opt.unwrap();
+
+        let proof_e0 = generate_membership_proof(
+            &ProveInput {
+                secret_key: &sk,
+                nft_program_id,
+                collection_id,
+                anchor_block_id: 100,
+                expires_at_block: 500,
+                context_id: context_a,
+                epoch: 0,
+                revocation_depth: 0,
+                ring_keys: &ring,
+            },
+            &mut rng,
+        )
+        .unwrap();
+
+        let proof_e1 = generate_membership_proof(
+            &ProveInput {
+                secret_key: &sk,
+                nft_program_id,
+                collection_id,
+                anchor_block_id: 100,
+                expires_at_block: 500,
+                context_id: context_b,
+                epoch: 1,
+                revocation_depth: 1,
+                ring_keys: &ring,
+            },
+            &mut rng,
+        )
+        .unwrap();
+
+        let actor = test_actor();
+        let mut grants = BTreeSet::new();
+        grants.insert(actor);
+
+        let empty_pre = handle_message_checked(&ReceiveInput {
+            receiver: actor,
+            from: None,
+            grants: grants.clone(),
+            pre_state: Default::default(),
+            message: borsh::to_vec(&GateMessage::InitializeGate {
+                nft_program_id,
+                collection_id,
+                anchor_block_id: 100,
+                initial_members: Vec::new(),
+            })
+            .unwrap(),
+        })
+        .unwrap()
+        .post_state
+        .unwrap();
+
+        let populated_pre = handle_message_checked(&ReceiveInput {
+            receiver: actor,
+            from: None,
+            grants,
+            pre_state: Default::default(),
+            message: borsh::to_vec(&GateMessage::InitializeGate {
+                nft_program_id,
+                collection_id,
+                anchor_block_id: 100,
+                initial_members: ring.clone(),
+            })
+            .unwrap(),
+        })
+        .unwrap()
+        .post_state
+        .unwrap();
+
+        let post_e1_pre = handle_message_checked(&ReceiveInput {
+            receiver: actor,
+            from: None,
+            grants: BTreeSet::new(),
+            pre_state: populated_pre.clone(),
+            message: borsh::to_vec(&GateMessage::VerifyAndGate {
+                expected_context_id: context_b,
+                current_block_hint: 120,
+                submission_id,
+                proof: Box::new(proof_e1.clone()),
+            })
+            .unwrap(),
+        })
+        .unwrap()
+        .post_state
+        .unwrap();
+
+        let mut bad_window = proof_e0.clone();
+        bad_window.public_inputs.expires_at_block = 100;
+
+        let mut malformed = proof_e0.clone();
+        malformed.zd = [0xFF_u8; 32];
+
+        let mut wrong_collection = proof_e0.clone();
+        wrong_collection.public_inputs.collection_id = [0xFE_u8; 32];
+
+        let mut wrong_anchor = proof_e0.clone();
+        wrong_anchor.public_inputs.anchor_block_id = 101;
+
+        let mut forged = proof_e0.clone();
+        forged.zd[0] ^= 0x01;
+
+        let cases = vec![
+            (
+                "Valid",
+                populated_pre.clone(),
+                context_a,
+                120,
+                proof_e0.clone(),
+                None,
+            ),
+            (
+                "NotAMember",
+                empty_pre,
+                context_a,
+                120,
+                proof_e0.clone(),
+                Some(VerifyError::NotAMember),
+            ),
+            (
+                "MalformedProof",
+                populated_pre.clone(),
+                context_a,
+                120,
+                malformed,
+                Some(VerifyError::MalformedProof),
+            ),
+            (
+                "InvalidValidityWindow",
+                populated_pre.clone(),
+                context_a,
+                120,
+                bad_window,
+                Some(VerifyError::InvalidValidityWindow),
+            ),
+            (
+                "CollectionMismatch",
+                populated_pre.clone(),
+                context_a,
+                120,
+                wrong_collection,
+                Some(VerifyError::CollectionMismatch),
+            ),
+            (
+                "ContextMismatch",
+                populated_pre.clone(),
+                context_b,
+                120,
+                proof_e0.clone(),
+                Some(VerifyError::ContextMismatch),
+            ),
+            (
+                "AnchorUnavailable",
+                populated_pre.clone(),
+                context_a,
+                120,
+                wrong_anchor,
+                Some(VerifyError::AnchorUnavailable),
+            ),
+            (
+                "ProofExpired",
+                populated_pre.clone(),
+                context_a,
+                500,
+                proof_e0.clone(),
+                Some(VerifyError::ProofExpired),
+            ),
+            (
+                "ProofSuperseded",
+                post_e1_pre.clone(),
+                context_a,
+                120,
+                proof_e0.clone(),
+                Some(VerifyError::ProofSuperseded),
+            ),
+            (
+                "ReplayDetected",
+                post_e1_pre,
+                context_b,
+                120,
+                proof_e1,
+                Some(VerifyError::ReplayDetected),
+            ),
+            (
+                "InvalidProof",
+                populated_pre,
+                context_a,
+                120,
+                forged,
+                Some(VerifyError::InvalidProof),
+            ),
+        ];
+
+        for (label, pre_bytes, expected_ctx, current_block, proof, expected_err) in cases {
+            let state: GateState = borsh::from_slice(&pre_bytes).unwrap();
+            let snapshot = VerificationSnapshot {
+                anchor_block_id: state.anchor_block_id,
+                current_block,
+                ring_keys: &state.member_keys,
+                expected_set_root: state.set_root,
+                used_context_nullifiers: &state.used_context_nullifiers,
+                revoked_epoch_tags: &state.revoked_epoch_tags,
+            };
+
+            let offchain_res = verify_offchain(
+                &proof,
+                state.nft_program_id,
+                state.collection_id,
+                expected_ctx,
+                &snapshot,
+            );
+            let borsh_bytes = borsh::to_vec(&proof).unwrap();
+            let offchain_borsh_res = verify_offchain_borsh(
+                &borsh_bytes,
+                state.nft_program_id,
+                state.collection_id,
+                expected_ctx,
+                &snapshot,
+            );
+            let onchain_res = handle_message_checked(&ReceiveInput {
+                receiver: actor,
+                from: None,
+                grants: BTreeSet::new(),
+                pre_state: pre_bytes,
+                message: borsh::to_vec(&GateMessage::VerifyAndGate {
+                    expected_context_id: expected_ctx,
+                    current_block_hint: current_block,
+                    submission_id,
+                    proof: Box::new(proof),
+                })
+                .unwrap(),
+            });
+
+            match expected_err {
+                None => {
+                    assert!(offchain_res.is_ok(), "{label}: offchain expected Ok");
+                    assert!(
+                        offchain_borsh_res.is_ok(),
+                        "{label}: offchain borsh expected Ok"
+                    );
+                    assert!(onchain_res.is_ok(), "{label}: onchain expected Ok");
+                }
+                Some(code) => {
+                    assert_eq!(offchain_res.unwrap_err(), code, "{label}: offchain err");
+                    assert_eq!(
+                        offchain_borsh_res.unwrap_err(),
+                        code,
+                        "{label}: offchain borsh err"
+                    );
+                    assert_eq!(
+                        onchain_res.unwrap_err(),
+                        GateError::Verification(code),
+                        "{label}: onchain err"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gate_verified_event_leaks_no_holder_or_token_identity() {
+        let mut rng = StdRng::seed_from_u64(777);
+        let nft_program_id = [0x11_u8; 32];
+        let collection_id = [0x22_u8; 32];
+        let context_id = [0x33_u8; 32];
+        let submission_id = [0x44_u8; 32];
+
+        let mut root = [0x55_u8; 32];
+        rng.fill_bytes(&mut root);
+        let holding_account_bytes = [0x77_u8; 32];
+        let sk = MemberSecretKey::derive(
+            &root,
+            &nft_program_id,
+            &collection_id,
+            &holding_account_bytes,
+        )
+        .unwrap();
+        let member_pk = sk.public_key_bytes();
+        let sk2 = MemberSecretKey::derive(
+            &[0x66_u8; 32],
+            &nft_program_id,
+            &collection_id,
+            &[0x88_u8; 32],
+        )
+        .unwrap();
+        let ring = vec![member_pk, sk2.public_key_bytes()];
+
+        let actor = test_actor();
+        let mut grants = BTreeSet::new();
+        grants.insert(actor);
+        let init_pre = handle_message_checked(&ReceiveInput {
+            receiver: actor,
+            from: None,
+            grants,
+            pre_state: Default::default(),
+            message: borsh::to_vec(&GateMessage::InitializeGate {
+                nft_program_id,
+                collection_id,
+                anchor_block_id: 100,
+                initial_members: ring.clone(),
+            })
+            .unwrap(),
+        })
+        .unwrap()
+        .post_state
+        .unwrap();
+
+        let proof = generate_membership_proof(
+            &ProveInput {
+                secret_key: &sk,
+                nft_program_id,
+                collection_id,
+                anchor_block_id: 100,
+                expires_at_block: 500,
+                context_id,
+                epoch: 0,
+                revocation_depth: 0,
+                ring_keys: &ring,
+            },
+            &mut rng,
+        )
+        .unwrap();
+
+        let verify_resp = handle_message_checked(&ReceiveInput {
+            receiver: actor,
+            from: None,
+            grants: BTreeSet::new(),
+            pre_state: init_pre,
+            message: borsh::to_vec(&GateMessage::VerifyAndGate {
+                expected_context_id: context_id,
+                current_block_hint: 120,
+                submission_id,
+                proof: Box::new(proof),
+            })
+            .unwrap(),
+        })
+        .unwrap();
+
+        assert_eq!(verify_resp.events.len(), 1);
+        let event_bytes = &verify_resp.events[0].data;
+        assert!(!event_bytes.windows(32).any(|w| w == member_pk));
+        assert!(!event_bytes.windows(32).any(|w| w == root));
+        assert!(!event_bytes.windows(32).any(|w| w == holding_account_bytes));
     }
 }

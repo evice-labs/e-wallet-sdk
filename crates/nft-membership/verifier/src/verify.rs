@@ -355,3 +355,24 @@ pub fn verify_offchain(
     };
     verify_membership_proof(proof, &request, snapshot)
 }
+
+/// Decodes a Borsh-serialized `MembershipProof` and verifies it deterministically off-chain.
+///
+/// Malformed Borsh encodings return `Err(VerifyError::MalformedProof)` without panicking.
+pub fn verify_offchain_borsh(
+    proof_borsh: &[u8],
+    expected_nft_program_id: [u8; 32],
+    expected_collection_id: [u8; 32],
+    expected_context_id: [u8; 32],
+    snapshot: &VerificationSnapshot<'_>,
+) -> Result<VerifiedMembership, VerifyError> {
+    let proof: MembershipProof =
+        borsh::from_slice(proof_borsh).map_err(|_| VerifyError::MalformedProof)?;
+    verify_offchain(
+        &proof,
+        expected_nft_program_id,
+        expected_collection_id,
+        expected_context_id,
+        snapshot,
+    )
+}

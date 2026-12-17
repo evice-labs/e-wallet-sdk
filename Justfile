@@ -98,7 +98,11 @@ status:
 
 # Deploy program binary to sequencer via ProgramLoader and record in deployments.json
 deploy-program bin network="standalone":
-    cargo run -p lez-dispatcher -- deploy --bin {{bin}} --network {{network}}
+    cargo run -p lez-dispatcher -- deploy --bin {{bin}} --kind testimonial --network {{network}}
+
+# Deploy the NFT Gate Verifier guest ELF to sequencer via ProgramLoader and record in deployments.json
+deploy-nft-gate network="standalone":
+    cargo run -p lez-dispatcher -- deploy --bin programs/nft-gate-verifier/guest/target/riscv32im-risc0-zkvm-elf/release/nft-gate-verifier --kind nft-gate --network {{network}}
 
 # Submit an on-chain testimonial attributed to SUBMISSION_ID
 submit-testimonial text username="":

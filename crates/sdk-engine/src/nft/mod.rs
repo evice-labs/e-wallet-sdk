@@ -18,6 +18,14 @@ use crate::api::AccountPrivacy;
 use crate::client::TestnetSequencerClient;
 use crate::error::{SdkError, SdkResult};
 
+pub mod proof;
+pub use proof::{
+    DEFAULT_PROOF_VALIDITY_BLOCKS, GeneratedMembershipProof, MAX_MEMBERSHIP_RING_SIZE,
+    MAX_PROOF_VALIDITY_BLOCKS, MembershipProofRequest, MembershipPublicKeyView,
+    MembershipVerificationOutcome, VerifyMembershipProofRequest,
+    verify_proof_offchain_standalone as verify_nft_proof_offchain,
+};
+
 /// Canonical deployed NFT program ID on LEZ Testnet v0.4.1 (`logos-blockchain/lez-programs`).
 pub const DEFAULT_NFT_PROGRAM_ID: &str = "DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w";
 

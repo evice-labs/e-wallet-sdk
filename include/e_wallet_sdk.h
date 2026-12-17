@@ -385,6 +385,36 @@ char *e_wallet_list_pending_nft_credits(struct FfiSdkEngine *engine);
 char *e_wallet_claim_pending_nft_credits(struct FfiSdkEngine *engine);
 
 /**
+ * Derive the wallet's public blinded collection membership key (`P = x * G`) and current epoch.
+ */
+char *e_wallet_get_nft_membership_public_key(struct FfiSdkEngine *engine,
+                                             const char *collection_id,
+                                             const char *nft_program_id_opt);
+
+/**
+ * Generate a zero-knowledge private NFT collection membership proof (`GK-MultiTag`).
+ *
+ * Advances the per-holding monotonic epoch counter so previously issued proofs for that
+ * holding become deterministically superseded. Passing `validity_blocks == 0` uses the
+ * default proof window (`1,200` blocks) unless overridden in `options_json_opt`.
+ */
+char *e_wallet_generate_nft_membership_proof(struct FfiSdkEngine *engine,
+                                             const char *collection_id,
+                                             const char *context,
+                                             uint64_t validity_blocks,
+                                             const char *options_json_opt);
+
+/**
+ * Deterministically verify an NFT collection membership proof off-chain (or against an anchored
+ * on-chain `nft-gate-verifier` state when `gate_account_id` is supplied in `options_json_opt`).
+ */
+char *e_wallet_verify_nft_membership_proof(struct FfiSdkEngine *engine,
+                                           const char *proof_payload,
+                                           const char *expected_collection_id,
+                                           const char *expected_context,
+                                           const char *options_json_opt);
+
+/**
  * Start EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/start`).
  */
 char *e_wallet_pow_start_mining(struct FfiSdkEngine *engine, uint32_t threads);

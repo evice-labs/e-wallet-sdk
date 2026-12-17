@@ -1,5 +1,8 @@
 use crate::*;
-use sdk_engine::{NftCollectionView, NftItemView, PendingNftCreditView};
+use sdk_engine::{
+    GeneratedMembershipProof, MembershipProofRequest, NftCollectionView, NftItemView,
+    PendingNftCreditView, SdkError, VerifyMembershipProofRequest,
+};
 
 #[derive(Serialize)]
 struct NftItemsResponse {
@@ -365,3 +368,269 @@ pub unsafe extern "C" fn e_wallet_claim_pending_nft_credits(
         }
     })
 }
+
+#[derive(serde::Deserialize, Default)]
+struct ProofGenerateOptions {
+    #[serde(default)]
+    nft_program_id: Option<String>,
+    #[serde(default)]
+    validity_blocks: Option<u64>,
+    #[serde(default)]
+    gate_account_id: Option<String>,
+    #[serde(default)]
+    gate_program_id: Option<String>,
+    #[serde(default)]
+    ring_keys_hex: Vec<String>,
+    #[serde(default)]
+    anchor_block_id: Option<u64>,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct ProofVerifyOptions {
+    #[serde(default)]
+    nft_program_id: Option<String>,
+    #[serde(default)]
+    gate_account_id: Option<String>,
+    #[serde(default)]
+    gate_program_id: Option<String>,
+    #[serde(default)]
+    anchor_block_id: Option<u64>,
+    #[serde(default)]
+    current_block: Option<u64>,
+    #[serde(default)]
+    ring_keys_hex: Option<Vec<String>>,
+    #[serde(default)]
+    expected_set_root_hex: Option<String>,
+    #[serde(default)]
+    used_context_nullifiers_hex: Vec<(String, String)>,
+    #[serde(default)]
+    revoked_epoch_tags_hex: Vec<String>,
+    #[serde(default)]
+    include_local_revocations: bool,
+}
+
+fn parse_opt_account(opt: &Option<String>, field: &str) -> Result<Option<AccountId>, String> {
+    match opt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => parse_account_id_str(raw)
+            .map(Some)
+            .map_err(|e| format!("Invalid {}: {}", field, e)),
+        None => Ok(None),
+    }
+}
+
+fn sdk_error_json(err: SdkError) -> *mut c_char {
+    match err {
+        SdkError::ProofError { code, message } => {
+            let wrapped = serde_json::json!({
+                "ok": false,
+                "code": code,
+                "error": message,
+            });
+            to_c_string(&wrapped.to_string())
+        }
+        other => error_json(&other.to_string()),
+    }
+}
+
+/// Derive the wallet's public blinded collection membership key (`P = x * G`) and current epoch.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_get_nft_membership_public_key(
+    engine: *mut FfiSdkEngine,
+    collection_id: *const c_char,
+    nft_program_id_opt: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let col_str = match unsafe { parse_c_str(collection_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let col_id = match parse_account_id_str(col_str) {
+            Ok(id) => id,
+            Err(e) => return error_json(&format!("Invalid collection_id: {}", e)),
+        };
+        let prog_opt = match parse_optional_account_id(nft_program_id_opt) {
+            Ok(opt) => opt,
+            Err(e) => return error_json(&e),
+        };
+
+        let ffi = unsafe { &*engine };
+        match ffi.runtime.block_on(
+            ffi.engine
+                .derive_nft_membership_public_key(col_id, prog_opt),
+        ) {
+            Ok(view) => ok_json(&view),
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+/// Generate a zero-knowledge private NFT collection membership proof (`GK-MultiTag`).
+///
+/// Advances the per-holding monotonic epoch counter so previously issued proofs for that
+/// holding become deterministically superseded. Passing `validity_blocks == 0` uses the
+/// default proof window (`1,200` blocks) unless overridden in `options_json_opt`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_generate_nft_membership_proof(
+    engine: *mut FfiSdkEngine,
+    collection_id: *const c_char,
+    context: *const c_char,
+    validity_blocks: u64,
+    options_json_opt: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let col_str = match unsafe { parse_c_str(collection_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let col_id = match parse_account_id_str(col_str) {
+            Ok(id) => id,
+            Err(e) => return error_json(&format!("Invalid collection_id: {}", e)),
+        };
+        let ctx_str = match unsafe { parse_c_str(context) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let opts: ProofGenerateOptions = match unsafe { parse_c_str_optional(options_json_opt) } {
+            Ok(Some(raw)) => match serde_json::from_str(raw) {
+                Ok(parsed) => parsed,
+                Err(e) => return error_json(&format!("Invalid options_json: {}", e)),
+            },
+            Ok(None) => ProofGenerateOptions::default(),
+            Err(e) => return error_json(e),
+        };
+
+        let nft_program_id = match parse_opt_account(&opts.nft_program_id, "nft_program_id") {
+            Ok(v) => v,
+            Err(e) => return error_json(&e),
+        };
+        let gate_account_id = match parse_opt_account(&opts.gate_account_id, "gate_account_id") {
+            Ok(v) => v,
+            Err(e) => return error_json(&e),
+        };
+        let gate_program_id = match parse_opt_account(&opts.gate_program_id, "gate_program_id") {
+            Ok(v) => v,
+            Err(e) => return error_json(&e),
+        };
+
+        let req = MembershipProofRequest {
+            collection_id: col_id,
+            context: ctx_str.to_string(),
+            nft_program_id,
+            validity_blocks: opts
+                .validity_blocks
+                .or((validity_blocks > 0).then_some(validity_blocks)),
+            gate_account_id,
+            gate_program_id,
+            ring_keys_hex: opts.ring_keys_hex,
+            anchor_block_id: opts.anchor_block_id,
+        };
+
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.generate_collection_membership_proof(req))
+        {
+            Ok(bundle) => {
+                let json_str = serde_json::to_string(&bundle).unwrap_or_default();
+                let mut obj = serde_json::to_value(&bundle).unwrap_or(serde_json::Value::Null);
+                if let serde_json::Value::Object(ref mut map) = obj {
+                    map.insert("ok".to_string(), serde_json::Value::Bool(true));
+                    map.insert(
+                        "bundle_json".to_string(),
+                        serde_json::Value::String(json_str),
+                    );
+                }
+                to_c_string(&obj.to_string())
+            }
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+/// Deterministically verify an NFT collection membership proof off-chain (or against an anchored
+/// on-chain `nft-gate-verifier` state when `gate_account_id` is supplied in `options_json_opt`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_verify_nft_membership_proof(
+    engine: *mut FfiSdkEngine,
+    proof_payload: *const c_char,
+    expected_collection_id: *const c_char,
+    expected_context: *const c_char,
+    options_json_opt: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let payload_str = match unsafe { parse_c_str(proof_payload) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let col_str = match unsafe { parse_c_str(expected_collection_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let col_id = match parse_account_id_str(col_str) {
+            Ok(id) => id,
+            Err(e) => return error_json(&format!("Invalid expected_collection_id: {}", e)),
+        };
+        let ctx_str = match unsafe { parse_c_str(expected_context) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let opts: ProofVerifyOptions = match unsafe { parse_c_str_optional(options_json_opt) } {
+            Ok(Some(raw)) => match serde_json::from_str(raw) {
+                Ok(parsed) => parsed,
+                Err(e) => return error_json(&format!("Invalid options_json: {}", e)),
+            },
+            Ok(None) => ProofVerifyOptions::default(),
+            Err(e) => return error_json(e),
+        };
+
+        let expected_nft_program_id =
+            match parse_opt_account(&opts.nft_program_id, "nft_program_id") {
+                Ok(v) => v,
+                Err(e) => return error_json(&e),
+            };
+        let gate_account_id = match parse_opt_account(&opts.gate_account_id, "gate_account_id") {
+            Ok(v) => v,
+            Err(e) => return error_json(&e),
+        };
+        let gate_program_id = match parse_opt_account(&opts.gate_program_id, "gate_program_id") {
+            Ok(v) => v,
+            Err(e) => return error_json(&e),
+        };
+
+        let req = VerifyMembershipProofRequest {
+            proof_payload: payload_str.to_string(),
+            expected_collection_id: col_id,
+            expected_context: ctx_str.to_string(),
+            expected_nft_program_id,
+            gate_account_id,
+            gate_program_id,
+            anchor_block_id: opts.anchor_block_id,
+            current_block: opts.current_block,
+            ring_keys_hex: opts.ring_keys_hex,
+            expected_set_root_hex: opts.expected_set_root_hex,
+            used_context_nullifiers_hex: opts.used_context_nullifiers_hex,
+            revoked_epoch_tags_hex: opts.revoked_epoch_tags_hex,
+            include_local_revocations: opts.include_local_revocations,
+        };
+
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.verify_nft_membership_proof(req))
+        {
+            Ok(outcome) => ok_json(&outcome),
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+fn _assert_generated_proof_send(_: &GeneratedMembershipProof) {}

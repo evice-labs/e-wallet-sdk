@@ -374,6 +374,9 @@ Privileged interface restricted to the wallet owner / host environment:
 | `e_wallet_channel_deposit(engine, recipient_account, amount_str)` | Bridges spendable L1 rewards to a **Transparent/Public** LEZ account via L1 `/pow/claim` + `/channel/deposit` (`bridge_core::DepositMetadata`) while preserving a `MIN_L1_FEE_RESERVE_UNITS` UTXO fee reserve (splitting single UTXOs automatically via `/wallet/transactions/transfer-funds`), and returns `tx_hash`, `amount_deposited`, `recipient_account_id`, `channel_id`, canonical `deposit_op_id`, and `receipt_account_id`. Enforces the Asymmetric Deposit Trap guardrail (rejects `Private` destinations). | `recipient_account`: Destination Public AccountId; `amount_str`: Raw atomic units string. |
 | `e_wallet_get_bridge_deposit_status(engine, tx_hash, deposit_op_id)` | Queries deterministic settlement status (`"l1_submitted"`, `"l1_included"`, `"finalized"`, `"l1_offline"`) of an L1 ➝ LEZ bridge deposit by checking the LEZ receipt PDA (`bridge_core::deposit_receipt_account_id`) via cached `deposit_op_id` or L1 `/cryptarchia/transaction/:id` (`DepositOp::op_id()`). | `tx_hash`: L1 32-byte hex hash; `deposit_op_id`: Optional 32-byte hex `DepositOp` ID (pass `""` or `NULL` if unknown). |
 | `e_wallet_get_transaction_status(engine, tx_hash)` | Queries on-chain inclusion status of a transaction (`pending`, `confirmed`, `failed` with `block_id`, `fee_paid`, `gas_exec`, `gas_stor`, or `dropped`) via native sequencer RPCs `getTransaction`, `getTransactionReceipt`, and nonce tracking. | `tx_hash`: 32-byte hex string (with or without `0x` prefix). |
+| `e_wallet_get_nft_membership_public_key(engine, collection_id, nft_program_id_opt)` | Derives the blinded Ristretto collection membership public key (`P = x * G`) and current monotonic epoch counter without exposing any `AccountId` or holding ID (`OwnerApi::derive_nft_membership_public_key`). | `collection_id`: Base58 collection definition ID; `nft_program_id_opt`: Optional Base58 program ID (`NULL` for canonical `nft_core`). |
+| `e_wallet_generate_nft_membership_proof(engine, collection_id, context, validity_blocks, options_json_opt)` | Generates a zero-trusted-setup `GK-MultiTag` private collection membership proof (`OwnerApi::generate_collection_membership_proof`) and atomically advances `nft_proof_epochs` so older epoch proofs become superseded. | `collection_id`: Collection definition ID; `context`: Label or 32-byte hex `context_id`; `validity_blocks`: `1..=7200` (`0` uses default `1200`); `options_json_opt`: Optional JSON (`nft_program_id`, `gate_account_id`, `gate_program_id`, `ring_keys_hex`, `anchor_block_id`). |
+| `e_wallet_verify_nft_membership_proof(engine, proof_payload, expected_collection_id, expected_context, options_json_opt)` | Deterministically verifies a membership proof off-chain or against an anchored on-chain gate snapshot (`OwnerApi::verify_nft_membership_proof` / `nft_membership_verifier::verify_offchain`), returning `valid` and machine-readable `code` (`VALID`, `NOT_A_MEMBER`, `MALFORMED_PROOF`, `CONTEXT_MISMATCH`, `PROOF_EXPIRED`, `PROOF_SUPERSEDED`, `REPLAY_DETECTED`, `INVALID_PROOF`). | `proof_payload`: Bundle JSON, raw proof JSON, or Borsh hex; `expected_collection_id`, `expected_context`, optional JSON (`nft_program_id`, `gate_account_id`, `gate_program_id`, `current_block`, `anchor_block_id`, `ring_keys_hex`, `expected_set_root_hex`, `used_context_nullifiers_hex`, `revoked_epoch_tags_hex`, `include_local_revocations`). |
 
 ### 4.1 Vault Passphrase Rotation (`change_password`)
 Allows the wallet owner to change the master encryption passphrase protecting local keystore storage:
@@ -425,6 +428,14 @@ Queries the current lifecycle / inclusion status of a transaction directly from 
   "block_id": null
 }
 ```
+
+### 4.5 Off-Chain Membership Proof Library (`nft-membership-verifier`)
+Pure `#![no_std]` crate (`crates/nft-membership/verifier`) shared bit-for-bit between `programs/nft-gate-verifier` and off-chain application code without any server or transaction intermediary:
+- `verify_offchain(proof, expected_nft_program_id, expected_collection_id, expected_context_id, &snapshot) -> Result<VerifiedMembership, VerifyError>`
+- `verify_offchain_borsh(proof_borsh, expected_nft_program_id, expected_collection_id, expected_context_id, &snapshot) -> Result<VerifiedMembership, VerifyError>`
+- `derive_context_id_from_label(label: &str) -> [u8; 32]`
+
+See [docs/nft-wallet/README.md](nft-wallet/README.md) for the complete public parameter and chain state snapshot table.
 
 ## 5. Non-Blocking Approval Modal Bridge
 
