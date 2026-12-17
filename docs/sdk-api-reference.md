@@ -112,7 +112,7 @@ Returns accounts authorized for the given session.
   - `e_wallet_request_accounts(engine: *mut FfiSdkEngine, session_id: *const c_char) -> *mut c_char`
   - `e_wallet_list_accounts(engine: *mut FfiSdkEngine, session_id: *const c_char) -> *mut c_char`
   - `e_wallet_list_all_accounts(engine: *mut FfiSdkEngine) -> *mut c_char` *(Privileged Owner API)*
-- **Privilege Required:** `request_accounts` & `list_accounts` require active session grants. `list_all_accounts` is an owner call querying all derived accounts. All three require an unlocked vault (`WalletLocked` is returned when `SdkEngine` is locked).
+- **Privilege Required:** `request_accounts` & `list_accounts` require active session grants (`GrantKind::Read` / `Propose`; isolated `ProofOnly` sessions holding only `GrantKind::NftMembershipProof` fail with `InsufficientGrant`). `list_all_accounts` is an owner call querying all derived accounts. All three require an unlocked vault (`WalletLocked` is returned when `SdkEngine` is locked).
 - **Response Format (AccountViewDto):**
 ```json
 {
@@ -289,6 +289,18 @@ Queries and registers fungible token program asset holdings across sessions (fet
   Privileged Owner API registering a new token holding, persisting it atomically to disk (`token_holdings: Vec<TokenHoldingEntry>`).
   - **FFI Signature:** `e_wallet_register_token_holding(engine, holding_id, definition_id, symbol, name, is_shielded) -> *mut c_char`
 
+### 3.8d NFT & Private Membership Proof DApp API
+Provides capability-gated NFT inventory enumeration and approval-gated zero-knowledge collection membership proof generation for external dApp sessions:
+- **`dapp_list_nfts(session_id)`:**
+  Enumerates held NFTs across session accounts granted `GrantKind::NftRead`. Fails with `InsufficientGrant` on `ProofOnly` or account-only sessions lacking `nft_read`.
+  - **FFI Signature:** `e_wallet_dapp_list_nfts(engine: *mut FfiSdkEngine, session_id: *const c_char) -> *mut c_char`
+- **`dapp_list_nft_collections(session_id)`:**
+  Groups held NFTs by `(nft_program_id, definition_id)` across accounts granted `GrantKind::NftRead`.
+  - **FFI Signature:** `e_wallet_dapp_list_nft_collections(engine: *mut FfiSdkEngine, session_id: *const c_char) -> *mut c_char`
+- **`dapp_request_membership_proof(session_id, collection_id, context, validity_blocks, options_json_opt)`:**
+  Requires session-scoped `GrantKind::NftMembershipProof`. Immediately queues an approval-gated `RequestKind::NftMembershipProof` returning `{"ok": true, "request_id": "...", "status": "pending_approval"}`. Once approved via the host modal, `get_request_status` resolves with `status: "proof_ready"` (`RequestStatus::ProofReady`) and the serialized `proof_json` bundle without exposing owner account IDs or token IDs.
+  - **FFI Signature:** `e_wallet_dapp_request_membership_proof(engine: *mut FfiSdkEngine, session_id: *const c_char, collection_id: *const c_char, context: *const c_char, validity_blocks: u64, options_json_opt: *const c_char) -> *mut c_char`
+
 ### 3.9 `resolve_name`
 Resolves a human-readable `.lez` domain name using the clean-room Logos Name Service (LNS) client against live on-chain registry state.
 - **FFI Signature:** `e_wallet_resolve_name(engine: *mut FfiSdkEngine, session_id: *const c_char, name: *const c_char) -> *mut c_char`
@@ -365,7 +377,9 @@ Privileged interface restricted to the wallet owner / host environment:
 | `e_wallet_create_account_public(engine, label)` | Derives a new transparent public account (`Public/...`). | `label`: Optional UTF-8 display alias. |
 | `e_wallet_create_account_private(engine, label)` | Derives a new shielded zero-knowledge private account. | `label`: Optional UTF-8 display alias. |
 | `e_wallet_list_all_accounts(engine)` | Lists all registered accounts with labels, types, and balances. | None. |
-| `e_wallet_grant_account(engine, session_id, account_id, grant_kind)` | Issues an explicit privilege grant to an active dApp session. | `grant_kind`: `"read"` or `"propose"`. |
+| `e_wallet_grant_account(engine, session_id, account_id, grant_kind)` | Issues an explicit account-scoped privilege grant to an active dApp session. | `grant_kind`: `"read"`, `"propose"`, `"nft_read"`, or `"nft_propose_transfer"`. |
+| `e_wallet_grant_session_capability(engine, session_id, grant_kind)` | Issues a session-scoped standalone capability without granting account access (`ProofOnly` mode). | `grant_kind`: `"nft_membership_proof"`. |
+| `e_wallet_revoke_session_grant(engine, session_id, grant_kind, account_id_opt)` | Selectively revokes a single capability or per-account grant from an active session while preserving unrelated permissions. | `grant_kind`: grant identifier; `account_id_opt`: target account or `NULL`/`""` for session-scoped capabilities. |
 | `e_wallet_revoke_session(engine, session_id)` | Immediately revokes an authorized session and all its grants. | `session_id`: Target session identifier. |
 | `e_wallet_set_account_label(engine, account_id, label)` | Renames or sets a human-readable alias on an account, persisting it atomically to override old aliases. | `account_id`: Target account; `label`: New alias string. |
 | `e_wallet_pow_start_mining(engine)` | Starts EmPoWer Proof-of-Work mining and L1 auto-claim on the connected L1 Bedrock node (`PUT /pow/mining/start`, `PUT /pow/auto-claim/start`). | None. |

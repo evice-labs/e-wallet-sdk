@@ -37,7 +37,9 @@ use crate::nft::{
     group_nfts_by_collection, validate_transferable_holding,
 };
 use crate::queue::TxQueue;
-use crate::request::{PendingRequest, RequestId, RequestKind, RequestStatus, RequestStore};
+use crate::request::{
+    NftTransferScope, PendingRequest, RequestId, RequestKind, RequestStatus, RequestStore,
+};
 use crate::resolve::NameResolver;
 use crate::resolve::lns::{LnsConfig, LnsResolver};
 use crate::session::{GrantKind, SessionId, SessionStore};
@@ -271,6 +273,31 @@ pub trait DAppApi {
         account_privacy: Option<AccountPrivacy>,
     ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
 
+    /// List NFT holdings owned by `account_id` for a session holding `GrantKind::NftRead`.
+    fn dapp_list_nfts(
+        &self,
+        session_id: &SessionId,
+        account_id: AccountId,
+        include_empty: bool,
+    ) -> impl std::future::Future<Output = SdkResult<Vec<NftItemView>>> + Send;
+
+    /// List NFT collections held by `account_id` for a session holding `GrantKind::NftRead`.
+    fn dapp_list_nft_collections(
+        &self,
+        session_id: &SessionId,
+        account_id: AccountId,
+    ) -> impl std::future::Future<Output = SdkResult<Vec<NftCollectionView>>> + Send;
+
+    /// Request a private collection membership proof (`GrantKind::NftMembershipProof`, ProofOnly).
+    ///
+    /// Does not grant or require account access; opens a distinct user approval prompt before
+    /// generating and returning the proof via `RequestStatus::ProofReady`.
+    fn dapp_request_membership_proof(
+        &self,
+        session_id: &SessionId,
+        req: MembershipProofRequest,
+    ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
+
     fn list_token_holdings(
         &self,
         session_id: &SessionId,
@@ -402,6 +429,13 @@ pub trait OwnerApi {
         &self,
         session_id: &SessionId,
     ) -> impl std::future::Future<Output = SdkResult<()>> + Send;
+
+    fn revoke_session_grant(
+        &self,
+        session_id: &SessionId,
+        account: Option<AccountId>,
+        kind: GrantKind,
+    ) -> impl std::future::Future<Output = SdkResult<bool>> + Send;
 
     fn register_token_holding(
         &self,

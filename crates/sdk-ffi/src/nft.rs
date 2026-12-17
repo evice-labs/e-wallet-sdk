@@ -633,4 +633,162 @@ pub unsafe extern "C" fn e_wallet_verify_nft_membership_proof(
     })
 }
 
+/// List NFTs held by `account_id` for a dApp session with `GrantKind::NftRead`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_dapp_list_nfts(
+    engine: *mut FfiSdkEngine,
+    session_id: *const c_char,
+    account_id: *const c_char,
+    include_empty: bool,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let sess_str = match unsafe { parse_c_str(session_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let acc_str = match unsafe { parse_c_str(account_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let acc_id = match parse_account_id_str(acc_str) {
+            Ok(id) => id,
+            Err(e) => return error_json(&format!("Invalid account_id: {}", e)),
+        };
+        let sid = SessionId(sess_str.to_string());
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.dapp_list_nfts(&sid, acc_id, include_empty))
+        {
+            Ok(nfts) => ok_json(&NftItemsResponse { nfts }),
+            Err(e) => error_json(&format!("{:?}", e)),
+        }
+    })
+}
+
+/// List NFT collections held by `account_id` for a dApp session with `GrantKind::NftRead`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_dapp_list_nft_collections(
+    engine: *mut FfiSdkEngine,
+    session_id: *const c_char,
+    account_id: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let sess_str = match unsafe { parse_c_str(session_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let acc_str = match unsafe { parse_c_str(account_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let acc_id = match parse_account_id_str(acc_str) {
+            Ok(id) => id,
+            Err(e) => return error_json(&format!("Invalid account_id: {}", e)),
+        };
+        let sid = SessionId(sess_str.to_string());
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.dapp_list_nft_collections(&sid, acc_id))
+        {
+            Ok(collections) => ok_json(&NftCollectionsResponse { collections }),
+            Err(e) => error_json(&format!("{:?}", e)),
+        }
+    })
+}
+
+/// Request a private collection membership proof (`ProofOnly`) via a dApp session.
+///
+/// Requires ONLY `GrantKind::NftMembershipProof`. Does not disclose or require account access;
+/// creates an approval prompt (`status: "pending_approval"`) and resolves to `RequestStatus::ProofReady`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_dapp_request_membership_proof(
+    engine: *mut FfiSdkEngine,
+    session_id: *const c_char,
+    collection_id: *const c_char,
+    context: *const c_char,
+    validity_blocks: u64,
+    options_json_opt: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let sess_str = match unsafe { parse_c_str(session_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let col_str = match unsafe { parse_c_str(collection_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let col_id = match parse_account_id_str(col_str) {
+            Ok(id) => id,
+            Err(e) => return error_json(&format!("Invalid collection_id: {}", e)),
+        };
+        let ctx_str = match unsafe { parse_c_str(context) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let opts: ProofGenerateOptions = match unsafe { parse_c_str_optional(options_json_opt) } {
+            Ok(Some(raw)) => match serde_json::from_str(raw) {
+                Ok(parsed) => parsed,
+                Err(e) => return error_json(&format!("Invalid options_json: {}", e)),
+            },
+            Ok(None) => ProofGenerateOptions::default(),
+            Err(e) => return error_json(e),
+        };
+
+        let nft_program_id = match parse_opt_account(&opts.nft_program_id, "nft_program_id") {
+            Ok(v) => v,
+            Err(e) => return error_json(&e),
+        };
+        let gate_account_id = match parse_opt_account(&opts.gate_account_id, "gate_account_id") {
+            Ok(v) => v,
+            Err(e) => return error_json(&e),
+        };
+        let gate_program_id = match parse_opt_account(&opts.gate_program_id, "gate_program_id") {
+            Ok(v) => v,
+            Err(e) => return error_json(&e),
+        };
+
+        let req = MembershipProofRequest {
+            collection_id: col_id,
+            context: ctx_str.to_string(),
+            nft_program_id,
+            validity_blocks: opts
+                .validity_blocks
+                .or((validity_blocks > 0).then_some(validity_blocks)),
+            gate_account_id,
+            gate_program_id,
+            ring_keys_hex: opts.ring_keys_hex,
+            anchor_block_id: opts.anchor_block_id,
+        };
+
+        let sid = SessionId(sess_str.to_string());
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.dapp_request_membership_proof(&sid, req))
+        {
+            Ok(req_id) => {
+                let json = serde_json::json!({
+                    "ok": true,
+                    "request_id": req_id.0,
+                    "status": "pending_approval"
+                });
+                to_c_string(&json.to_string())
+            }
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
 fn _assert_generated_proof_send(_: &GeneratedMembershipProof) {}

@@ -37,9 +37,12 @@ impl DAppApi for SdkEngine {
                 .update(&session.id, |s| {
                     s.add_identity_grant(GrantKind::IdentityRead);
                     s.add_identity_grant(GrantKind::IdentityPropose);
+                    s.add_proof_grant();
                     for acc in &owned_ids {
                         s.add_grant(*acc, GrantKind::Read);
                         s.add_grant(*acc, GrantKind::Propose);
+                        s.add_grant(*acc, GrantKind::NftRead);
+                        s.add_grant(*acc, GrantKind::NftProposeTransfer);
                     }
                 })
                 .await;
@@ -84,6 +87,12 @@ impl DAppApi for SdkEngine {
     async fn list_accounts(&self, session_id: &SessionId) -> SdkResult<Vec<AccountView>> {
         let session = self.validate_session(session_id).await?;
         let granted = session.granted_accounts();
+        if granted.is_empty() {
+            if session.has_proof_grant() {
+                return Err(SdkError::InsufficientGrant);
+            }
+            return Ok(Vec::new());
+        }
         let guard = self.wallet.lock().await;
         let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
 
@@ -182,6 +191,7 @@ impl DAppApi for SdkEngine {
             .verifier
             .verify(&lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID)
             .await;
+        let (ver_status, ver_badge, ver_source) = ApprovalPrompt::verification_parts(&verification);
 
         let prompt = ApprovalPrompt {
             request: request.clone(),
@@ -193,7 +203,12 @@ impl DAppApi for SdkEngine {
                 .map(|s| s.caller_identity.clone())
                 .unwrap_or_else(|| "unknown".into()),
             effects: Some(format!("{:?}", effects.source)),
-            verification_status: Some(verification.to_string()),
+            verification_status: Some(ver_status),
+            verification_badge: Some(ver_badge),
+            verification_source: ver_source,
+            discloses: vec![],
+            does_not_disclose: vec![],
+            grants_account_access: true,
             warnings: effects.warnings,
         };
 
@@ -369,6 +384,7 @@ impl DAppApi for SdkEngine {
         );
 
         let verification = self.verifier.verify(&definition).await;
+        let (ver_status, ver_badge, ver_source) = ApprovalPrompt::verification_parts(&verification);
 
         let prompt = ApprovalPrompt {
             request: request.clone(),
@@ -380,7 +396,12 @@ impl DAppApi for SdkEngine {
                 .map(|s| s.caller_identity.clone())
                 .unwrap_or_else(|| "unknown".into()),
             effects: Some(format!("{:?}", effects.source)),
-            verification_status: Some(verification.to_string()),
+            verification_status: Some(ver_status),
+            verification_badge: Some(ver_badge),
+            verification_source: ver_source,
+            discloses: vec![],
+            does_not_disclose: vec![],
+            grants_account_access: true,
             warnings: effects.warnings,
         };
 
@@ -534,10 +555,12 @@ impl DAppApi for SdkEngine {
             )
         };
 
-        let verification = if let Some(primary) = mentions.first() {
-            Some(self.verifier.verify(primary).await.to_string())
+        let (ver_status, ver_badge, ver_source) = if let Some(primary) = mentions.first() {
+            let v = self.verifier.verify(primary).await;
+            let (s, b, src) = ApprovalPrompt::verification_parts(&v);
+            (Some(s), Some(b), src)
         } else {
-            None
+            (None, None, None)
         };
 
         let prompt = ApprovalPrompt {
@@ -550,7 +573,12 @@ impl DAppApi for SdkEngine {
                 .map(|s| s.caller_identity.clone())
                 .unwrap_or_else(|| "unknown".into()),
             effects: Some(effects_source),
-            verification_status: verification,
+            verification_status: ver_status,
+            verification_badge: ver_badge,
+            verification_source: ver_source,
+            discloses: vec![],
+            does_not_disclose: vec![],
+            grants_account_access: true,
             warnings: vec![],
         };
 
@@ -689,6 +717,7 @@ impl DAppApi for SdkEngine {
         };
 
         let verification = self.verifier.verify(&program_id).await;
+        let (ver_status, ver_badge, ver_source) = ApprovalPrompt::verification_parts(&verification);
 
         let prompt = ApprovalPrompt {
             request: request.clone(),
@@ -700,7 +729,12 @@ impl DAppApi for SdkEngine {
                 .map(|s| s.caller_identity.clone())
                 .unwrap_or_else(|| "unknown".into()),
             effects: Some(effects_source),
-            verification_status: Some(verification.to_string()),
+            verification_status: Some(ver_status),
+            verification_badge: Some(ver_badge),
+            verification_source: ver_source,
+            discloses: vec![],
+            does_not_disclose: vec![],
+            grants_account_access: true,
             warnings: vec![],
         };
 
@@ -918,6 +952,7 @@ impl DAppApi for SdkEngine {
         }
 
         let verification = self.verifier.verify(&root_program).await;
+        let (ver_status, ver_badge, ver_source) = ApprovalPrompt::verification_parts(&verification);
 
         let prompt = ApprovalPrompt {
             request: request.clone(),
@@ -929,7 +964,12 @@ impl DAppApi for SdkEngine {
                 .map(|s| s.caller_identity.clone())
                 .unwrap_or_else(|| "unknown".into()),
             effects: Some(effects_desc),
-            verification_status: Some(verification.to_string()),
+            verification_status: Some(ver_status),
+            verification_badge: Some(ver_badge),
+            verification_source: ver_source,
+            discloses: vec![],
+            does_not_disclose: vec![],
+            grants_account_access: true,
             warnings,
         };
 
@@ -1044,7 +1084,7 @@ impl DAppApi for SdkEngine {
         definition_id: Option<AccountId>,
         from_privacy: Option<AccountPrivacy>,
     ) -> SdkResult<RequestId> {
-        self.require_grant(session_id, &from_account, GrantKind::Propose)
+        self.require_grant(session_id, &from_account, GrantKind::NftProposeTransfer)
             .await?;
 
         let prog_id = nft_program_id.unwrap_or_else(default_nft_program_id);
@@ -1108,6 +1148,7 @@ impl DAppApi for SdkEngine {
                 nft_program_id: prog_id,
                 definition_id: resolved_def_id,
                 holding_kind: holding_kind_str.clone(),
+                scope: NftTransferScope::SingleAsset,
             },
         );
         let request_id = request.id.clone();
@@ -1123,6 +1164,7 @@ impl DAppApi for SdkEngine {
             current_gas_limit,
         );
         let verification = self.verifier.verify(&prog_id).await;
+        let (ver_status, ver_badge, ver_source) = ApprovalPrompt::verification_parts(&verification);
 
         let mut warnings = effects.warnings;
         if matches!(kind, crate::nft::NftHoldingKind::Master { .. }) {
@@ -1142,10 +1184,25 @@ impl DAppApi for SdkEngine {
                 .map(|s| s.caller_identity.clone())
                 .unwrap_or_else(|| "unknown".into()),
             effects: Some(format!(
-                "Single NFT transfer ({}, collection {}, recipient {})",
+                "Single-asset NFT transfer ({}, collection {}, recipient {})",
                 holding_kind_str, resolved_def_id, to_account
             )),
-            verification_status: Some(verification.to_string()),
+            verification_status: Some(ver_status),
+            verification_badge: Some(ver_badge),
+            verification_source: ver_source,
+            discloses: vec![
+                format!(
+                    "Transfers single NFT holding {} ({})",
+                    from_account, holding_kind_str
+                ),
+                format!("Collection {}", resolved_def_id),
+                format!("Recipient {}", to_account),
+            ],
+            does_not_disclose: vec![
+                "Single-asset approval only — does NOT grant collection-wide transfer authority"
+                    .to_string(),
+            ],
+            grants_account_access: true,
             warnings,
         };
 
@@ -1273,7 +1330,7 @@ impl DAppApi for SdkEngine {
         nft_program_id: Option<AccountId>,
         account_privacy: Option<AccountPrivacy>,
     ) -> SdkResult<RequestId> {
-        self.require_grant(session_id, &account, GrantKind::Propose)
+        self.require_grant(session_id, &account, GrantKind::NftProposeTransfer)
             .await?;
 
         if account == definition_id {
@@ -1313,6 +1370,7 @@ impl DAppApi for SdkEngine {
             current_gas_limit,
         );
         let verification = self.verifier.verify(&prog_id).await;
+        let (ver_status, ver_badge, ver_source) = ApprovalPrompt::verification_parts(&verification);
 
         let prompt = ApprovalPrompt {
             request: request.clone(),
@@ -1327,7 +1385,15 @@ impl DAppApi for SdkEngine {
                 "Initialize NFT holding on {} for collection {}",
                 account, definition_id
             )),
-            verification_status: Some(verification.to_string()),
+            verification_status: Some(ver_status),
+            verification_badge: Some(ver_badge),
+            verification_source: ver_source,
+            discloses: vec![format!(
+                "Initializes single holding slot {} for collection {}",
+                account, definition_id
+            )],
+            does_not_disclose: vec![],
+            grants_account_access: true,
             warnings: effects.warnings,
         };
 
@@ -1426,12 +1492,190 @@ impl DAppApi for SdkEngine {
         Ok(request_id)
     }
 
+    async fn dapp_list_nfts(
+        &self,
+        session_id: &SessionId,
+        account_id: AccountId,
+        include_empty: bool,
+    ) -> SdkResult<Vec<NftItemView>> {
+        self.require_grant(session_id, &account_id, GrantKind::NftRead)
+            .await?;
+        super::owner::list_all_nfts_shared(
+            &self.wallet,
+            &self.store,
+            Some(account_id),
+            include_empty,
+        )
+        .await
+    }
+
+    async fn dapp_list_nft_collections(
+        &self,
+        session_id: &SessionId,
+        account_id: AccountId,
+    ) -> SdkResult<Vec<NftCollectionView>> {
+        self.require_grant(session_id, &account_id, GrantKind::NftRead)
+            .await?;
+        let items =
+            super::owner::list_all_nfts_shared(&self.wallet, &self.store, Some(account_id), false)
+                .await?;
+        Ok(group_nfts_by_collection(items))
+    }
+
+    async fn dapp_request_membership_proof(
+        &self,
+        session_id: &SessionId,
+        req: MembershipProofRequest,
+    ) -> SdkResult<RequestId> {
+        let session = self.require_proof_grant(session_id).await?;
+        let _ = crate::nft::proof::parse_context_id(&req.context)?;
+        let validity_blocks = req.validity_blocks.unwrap_or(DEFAULT_PROOF_VALIDITY_BLOCKS);
+        if validity_blocks == 0 || validity_blocks > crate::nft::MAX_PROOF_VALIDITY_BLOCKS {
+            return Err(SdkError::InvalidArgument(format!(
+                "validity_blocks must be between 1 and {} blocks",
+                crate::nft::MAX_PROOF_VALIDITY_BLOCKS
+            )));
+        }
+
+        let nft_prog_id = req.nft_program_id.unwrap_or_else(default_nft_program_id);
+        let verify_target = match req.gate_program_id {
+            Some(gate_prog) => gate_prog,
+            None => super::owner::resolve_gate_program_id(None).unwrap_or(nft_prog_id),
+        };
+        let verification = self.verifier.verify(&verify_target).await;
+        let (ver_status, ver_badge, ver_source) = ApprovalPrompt::verification_parts(&verification);
+
+        let request = PendingRequest::new(
+            session_id.clone(),
+            RequestKind::NftMembershipProof {
+                collection_id: req.collection_id,
+                context: req.context.clone(),
+                nft_program_id: nft_prog_id,
+                validity_blocks,
+                gate_account_id: req.gate_account_id,
+                gate_program_id: req.gate_program_id,
+            },
+        );
+        let request_id = request.id.clone();
+        let summary = ApprovalPrompt::auto_summary(&request);
+
+        let prompt = ApprovalPrompt {
+            request: request.clone(),
+            summary,
+            dapp_identity: session.caller_identity.clone(),
+            effects: Some(format!(
+                "Prove collection {} membership for context '{}' (valid {} blocks)",
+                req.collection_id, req.context, validity_blocks
+            )),
+            verification_status: Some(ver_status),
+            verification_badge: Some(ver_badge),
+            verification_source: ver_source,
+            discloses: vec![
+                format!(
+                    "Confirms you hold at least one NFT in collection {}",
+                    req.collection_id
+                ),
+                format!(
+                    "Scoped to context '{}' for {} blocks",
+                    req.context, validity_blocks
+                ),
+                "Advances monotonic proof epoch (supersedes older proofs for that holding)"
+                    .to_string(),
+            ],
+            does_not_disclose: vec![
+                "Does NOT reveal wallet account addresses or public keys".to_string(),
+                "Does NOT reveal account balances or NFT inventory".to_string(),
+                "Does NOT reveal which specific token or holding proves membership".to_string(),
+                "Approving does NOT grant account access or transaction rights".to_string(),
+            ],
+            grants_account_access: false,
+            warnings: vec![],
+        };
+
+        self.requests.insert(request).await;
+        self.tx_queue
+            .enqueue(crate::queue::QueueEntry {
+                request_id: request_id.clone(),
+                priority: 0,
+            })
+            .await;
+
+        let handler = self.approval_handler.clone();
+        let requests = self.requests.clone();
+        let wallet = self.wallet.clone();
+        let client = self.client.clone();
+        let store = self.store.clone();
+        let identity_secret = self.identity_secret.clone();
+        let rid = request_id.clone();
+        let timeout = self.config.approval_timeout;
+
+        tokio::spawn(async move {
+            let decision = handler.request_approval(prompt, timeout).await;
+            match decision {
+                ApprovalDecision::Approve => {
+                    requests.set_status(&rid, RequestStatus::Approved).await;
+                    match super::owner::generate_collection_membership_proof_shared(
+                        &wallet,
+                        &client,
+                        &store,
+                        &identity_secret,
+                        req,
+                    )
+                    .await
+                    {
+                        Ok(bundle) => match serde_json::to_string(&bundle) {
+                            Ok(proof_json) => {
+                                requests
+                                    .set_status(&rid, RequestStatus::ProofReady { proof_json })
+                                    .await;
+                            }
+                            Err(e) => {
+                                requests
+                                    .set_status(
+                                        &rid,
+                                        RequestStatus::Failed {
+                                            reason: format!("Proof serialization error: {}", e),
+                                        },
+                                    )
+                                    .await;
+                            }
+                        },
+                        Err(e) => {
+                            requests
+                                .set_status(
+                                    &rid,
+                                    RequestStatus::Failed {
+                                        reason: e.to_string(),
+                                    },
+                                )
+                                .await;
+                        }
+                    }
+                }
+                ApprovalDecision::Reject => {
+                    requests.set_status(&rid, RequestStatus::Rejected).await;
+                }
+            }
+        });
+
+        Ok(request_id)
+    }
+
     async fn list_token_holdings(
         &self,
         session_id: &SessionId,
     ) -> SdkResult<Vec<TokenHoldingView>> {
-        let _session = self.validate_session(session_id).await?;
-        self.list_all_token_holdings().await
+        let session = self.validate_session(session_id).await?;
+        let granted: std::collections::HashSet<AccountId> =
+            session.granted_accounts().into_iter().collect();
+        if granted.is_empty() {
+            return Err(SdkError::InsufficientGrant);
+        }
+        let all = self.list_all_token_holdings().await?;
+        Ok(all
+            .into_iter()
+            .filter(|h| granted.contains(&h.holding_id))
+            .collect())
     }
 
     async fn get_request_status(&self, request_id: &RequestId) -> SdkResult<RequestStatus> {

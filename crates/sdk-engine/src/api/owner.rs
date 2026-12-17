@@ -386,6 +386,20 @@ impl OwnerApi for SdkEngine {
         }
     }
 
+    async fn revoke_session_grant(
+        &self,
+        session_id: &SessionId,
+        account: Option<AccountId>,
+        kind: GrantKind,
+    ) -> SdkResult<bool> {
+        self.sessions
+            .update(session_id, |s| {
+                s.revoke_session_grant(account.as_ref(), kind)
+            })
+            .await
+            .ok_or_else(|| SdkError::SessionNotFound(session_id.clone()))
+    }
+
     async fn register_token_holding(
         &self,
         holding_id: AccountId,
@@ -665,185 +679,7 @@ impl OwnerApi for SdkEngine {
         account_filter: Option<AccountId>,
         include_empty: bool,
     ) -> SdkResult<Vec<NftItemView>> {
-        {
-            let store = self.store.lock().await;
-            if store.state().locked {
-                return Err(SdkError::WalletLocked);
-            }
-        }
-        let nft_programs = self.list_nft_programs().await?;
-
-        struct RawHolding {
-            account_id: AccountId,
-            program_id: AccountId,
-            privacy: AccountPrivacy,
-            label: Option<String>,
-            state: nft_core::NftState,
-        }
-
-        let mut raw_holdings: Vec<RawHolding> = Vec::new();
-        let mut public_targets: Vec<(AccountId, Option<String>)> = Vec::new();
-
-        let client = {
-            let mut guard = self.wallet.lock().await;
-            let wallet = guard.as_mut().ok_or(SdkError::WalletLocked)?;
-            if wallet
-                .storage()
-                .key_chain()
-                .private_account_ids()
-                .next()
-                .is_some()
-            {
-                ensure_private_sync_tip(wallet).await;
-            }
-            let store = self.store.lock().await;
-            let custom_labels = &store.state().account_labels;
-            let kc = wallet.storage().key_chain();
-
-            for (acc_id, _) in kc.private_account_ids() {
-                if account_filter.is_some_and(|filter| filter != acc_id) {
-                    continue;
-                }
-                let label =
-                    resolve_account_label(wallet, custom_labels, acc_id, &AccountPrivacy::Private);
-                if let Some(acc) = wallet.private_account_state(acc_id) {
-                    for &prog_id in &nft_programs {
-                        if let Some(bytes) = acc.data.actor_states.get(&prog_id) {
-                            match decode_nft_state(bytes.as_ref()) {
-                                Ok(Some(state)) => raw_holdings.push(RawHolding {
-                                    account_id: acc_id,
-                                    program_id: prog_id,
-                                    privacy: AccountPrivacy::Private,
-                                    label: label.clone(),
-                                    state,
-                                }),
-                                Ok(None) => {}
-                                Err(e) => log::warn!(
-                                    "Skipping unreadable NFT state on private account {} program {}: {:?}",
-                                    acc_id,
-                                    prog_id,
-                                    e
-                                ),
-                            }
-                        }
-                    }
-                }
-            }
-
-            for (acc_id, _) in kc.public_account_ids() {
-                if account_filter.is_some_and(|filter| filter != acc_id) {
-                    continue;
-                }
-                let label =
-                    resolve_account_label(wallet, custom_labels, acc_id, &AccountPrivacy::Public);
-                public_targets.push((acc_id, label));
-            }
-
-            wallet.client().clone()
-        };
-
-        for (acc_id, label) in public_targets {
-            if let Ok(Some(acc)) =
-                <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account(
-                    &client, acc_id,
-                )
-                .await
-            {
-                for &prog_id in &nft_programs {
-                    if let Some(bytes) = acc.data.actor_states.get(&prog_id) {
-                        match decode_nft_state(bytes.as_ref()) {
-                            Ok(Some(state)) => raw_holdings.push(RawHolding {
-                                account_id: acc_id,
-                                program_id: prog_id,
-                                privacy: AccountPrivacy::Public,
-                                label: label.clone(),
-                                state,
-                            }),
-                            Ok(None) => {}
-                            Err(e) => log::warn!(
-                                "Skipping unreadable NFT state on public account {} program {}: {:?}",
-                                acc_id,
-                                prog_id,
-                                e
-                            ),
-                        }
-                    }
-                }
-            }
-        }
-
-        // Fetch each unique collection definition once per (program_id, definition_id).
-        let mut def_cache: std::collections::HashMap<(AccountId, AccountId), DefinitionLookup> =
-            std::collections::HashMap::new();
-        for h in &raw_holdings {
-            let def_id = match &h.state {
-                nft_core::NftState::Master(m) => m.definition_id,
-                nft_core::NftState::Copy(c) => c.definition_id,
-                nft_core::NftState::Definition(_) => continue,
-            };
-            if let std::collections::hash_map::Entry::Vacant(entry) =
-                def_cache.entry((h.program_id, def_id))
-            {
-                let res =
-                    <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account_view(
-                        &client,
-                        lee::Actor::new(def_id, h.program_id),
-                    )
-                    .await;
-                let lookup = match res {
-                    Ok(Some(acc)) => {
-                        let raw_opt = acc.data.actor_states.get(&h.program_id).map(|s| s.as_ref());
-                        DefinitionLookup::from_actor_result(Ok(raw_opt))
-                    }
-                    Ok(None) => DefinitionLookup::Missing,
-                    Err(e) => DefinitionLookup::RpcError(format!("{:?}", e)),
-                };
-                entry.insert(lookup);
-            }
-        }
-
-        let mut items = Vec::new();
-        for h in raw_holdings {
-            let def_id = match &h.state {
-                nft_core::NftState::Master(m) => m.definition_id,
-                nft_core::NftState::Copy(c) => c.definition_id,
-                nft_core::NftState::Definition(_) => continue,
-            };
-            let lookup = def_cache
-                .get(&(h.program_id, def_id))
-                .unwrap_or(&DefinitionLookup::Missing);
-            if let Some(item) = build_nft_item_from_states(
-                h.account_id,
-                h.program_id,
-                h.privacy,
-                h.label,
-                &h.state,
-                lookup,
-            ) && (include_empty || item.is_owned)
-            {
-                items.push(item);
-            }
-        }
-
-        items.sort_by(|a, b| {
-            let name_a = a.collection_name.as_deref().unwrap_or("");
-            let name_b = b.collection_name.as_deref().unwrap_or("");
-            name_a
-                .to_lowercase()
-                .cmp(&name_b.to_lowercase())
-                .then_with(|| {
-                    a.definition_id
-                        .to_string()
-                        .cmp(&b.definition_id.to_string())
-                })
-                .then_with(|| {
-                    a.holding_account_id
-                        .to_string()
-                        .cmp(&b.holding_account_id.to_string())
-                })
-        });
-
-        Ok(items)
+        list_all_nfts_shared(&self.wallet, &self.store, account_filter, include_empty).await
     }
 
     async fn list_all_nft_collections(
@@ -1196,168 +1032,14 @@ impl OwnerApi for SdkEngine {
         &self,
         req: MembershipProofRequest,
     ) -> SdkResult<GeneratedMembershipProof> {
-        let root_secret = resolve_membership_root_secret(self).await?;
-        let (context_id, context_label) = crate::nft::proof::parse_context_id(&req.context)?;
-        let validity_blocks = req.validity_blocks.unwrap_or(DEFAULT_PROOF_VALIDITY_BLOCKS);
-
-        let holdings = self.list_all_nfts(None, false).await?;
-        let matching_holdings = crate::nft::proof::select_owned_collection_holdings(
-            &holdings,
-            req.collection_id,
-            req.nft_program_id,
-        )?;
-        let default_holding = matching_holdings[0];
-        let mut holding_account_id = default_holding.holding_account_id;
-        let mut nft_program_id = default_holding.nft_program_id;
-        let collection_id = default_holding.definition_id;
-
-        let (anchor_block_id, chain_tip, ring_keys) = if let Some(gate_acc) = req.gate_account_id {
-            let gate_prog = resolve_gate_program_id(req.gate_program_id)?;
-            let state =
-                crate::nft::proof::fetch_onchain_gate_state(&self.client, gate_acc, gate_prog)
-                    .await?;
-            let state_prog = AccountId::new(state.nft_program_id);
-            let mut matched_holding = None;
-            for candidate in &matching_holdings {
-                if candidate.nft_program_id != state_prog {
-                    continue;
-                }
-                let candidate_sk = crate::nft::proof::derive_holding_member_secret(
-                    &root_secret,
-                    candidate.nft_program_id,
-                    collection_id,
-                    candidate.holding_account_id,
-                )?;
-                if state.member_keys.contains(&candidate_sk.public_key_bytes()) {
-                    matched_holding = Some(*candidate);
-                    break;
-                }
-            }
-            let selected = match matched_holding {
-                Some(h) => h,
-                None => {
-                    let any_same_prog = matching_holdings
-                        .iter()
-                        .any(|c| c.nft_program_id == state_prog);
-                    if !any_same_prog {
-                        return Err(SdkError::ProofError {
-                            code: nft_membership_verifier::VerifyError::CollectionMismatch
-                                .code()
-                                .into(),
-                            message: "On-chain gate is bound to a different NFT program".into(),
-                        });
-                    }
-                    return Err(SdkError::ProofError {
-                        code: nft_membership_verifier::VerifyError::NotAMember
-                            .code()
-                            .into(),
-                        message:
-                            "No owned holding member key is registered in the gate anonymity ring"
-                                .into(),
-                    });
-                }
-            };
-            holding_account_id = selected.holding_account_id;
-            nft_program_id = selected.nft_program_id;
-            if state.collection_id != *collection_id.value() {
-                return Err(SdkError::ProofError {
-                    code: nft_membership_verifier::VerifyError::CollectionMismatch
-                        .code()
-                        .into(),
-                    message: "On-chain gate is bound to a different NFT collection".into(),
-                });
-            }
-            let tip = match req.anchor_block_id {
-                Some(override_anchor) => override_anchor.max(state.anchor_block_id),
-                None => {
-                    self.client
-                        .get_last_block_id()
-                        .await
-                        .map_err(|e| SdkError::ProofError {
-                            code: nft_membership_verifier::VerifyError::AnchorUnavailable
-                                .code()
-                                .into(),
-                            message: format!("Failed querying chain tip from sequencer: {:?}", e),
-                        })?
-                }
-            };
-            (state.anchor_block_id, tip, state.member_keys)
-        } else {
-            let tip = match req.anchor_block_id {
-                Some(explicit) => explicit,
-                None => {
-                    self.client
-                        .get_last_block_id()
-                        .await
-                        .map_err(|e| SdkError::ProofError {
-                            code: nft_membership_verifier::VerifyError::AnchorUnavailable
-                                .code()
-                                .into(),
-                            message: format!("Failed querying chain tip from sequencer: {:?}", e),
-                        })?
-                }
-            };
-            let keys = if req.ring_keys_hex.is_empty() {
-                let sk = crate::nft::proof::derive_holding_member_secret(
-                    &root_secret,
-                    nft_program_id,
-                    collection_id,
-                    holding_account_id,
-                )?;
-                vec![sk.public_key_bytes()]
-            } else {
-                let decoded = crate::nft::proof::decode_ring_keys_hex(&req.ring_keys_hex)?;
-                let mut matched_holding = None;
-                for candidate in &matching_holdings {
-                    let candidate_sk = crate::nft::proof::derive_holding_member_secret(
-                        &root_secret,
-                        candidate.nft_program_id,
-                        collection_id,
-                        candidate.holding_account_id,
-                    )?;
-                    if decoded.contains(&candidate_sk.public_key_bytes()) {
-                        matched_holding = Some(*candidate);
-                        break;
-                    }
-                }
-                let selected = matched_holding.ok_or_else(|| SdkError::ProofError {
-                    code: nft_membership_verifier::VerifyError::NotAMember
-                        .code()
-                        .into(),
-                    message: "Signer member key must appear in the supplied anonymity ring".into(),
-                })?;
-                holding_account_id = selected.holding_account_id;
-                nft_program_id = selected.nft_program_id;
-                decoded
-            };
-            (tip, tip, keys)
-        };
-
-        let expires_at_block = crate::nft::proof::compute_proof_block_window(
-            anchor_block_id,
-            chain_tip,
-            validity_blocks,
-        )?;
-
-        let mut store = self.store.lock().await;
-        if store.state().locked {
-            return Err(SdkError::WalletLocked);
-        }
-
-        crate::nft::proof::generate_proof_atomic_with_store(
-            crate::nft::proof::ResolvedProofParams {
-                root_secret,
-                holding_account_id,
-                nft_program_id,
-                collection_id,
-                context_id,
-                context_label,
-                anchor_block_id,
-                expires_at_block,
-                ring_keys,
-                store: &mut store,
-            },
+        generate_collection_membership_proof_shared(
+            &self.wallet,
+            &self.client,
+            &self.store,
+            &self.identity_secret,
+            req,
         )
+        .await
     }
 
     async fn verify_nft_membership_proof(
@@ -1451,27 +1133,393 @@ impl OwnerApi for SdkEngine {
 async fn resolve_membership_root_secret(
     engine: &SdkEngine,
 ) -> SdkResult<zeroize::Zeroizing<[u8; 32]>> {
+    resolve_membership_root_secret_shared(&engine.wallet, &engine.store, &engine.identity_secret)
+        .await
+}
+
+async fn resolve_membership_root_secret_shared(
+    wallet_arc: &Arc<Mutex<Option<WalletCore<TestnetSequencerClient>>>>,
+    store_arc: &Arc<Mutex<PersistentStore>>,
+    identity_arc: &Arc<Mutex<Option<crate::identity::IdentitySecret>>>,
+) -> SdkResult<zeroize::Zeroizing<[u8; 32]>> {
     {
-        let store = engine.store.lock().await;
+        let store = store_arc.lock().await;
         if store.state().locked {
             return Err(SdkError::WalletLocked);
         }
     }
-    if let Some(secret) = engine.identity_secret.lock().await.as_ref() {
+    if let Some(secret) = identity_arc.lock().await.as_ref() {
         return Ok(zeroize::Zeroizing::new(*secret.as_bytes()));
     }
     let derived = {
-        let guard = engine.wallet.lock().await;
+        let guard = wallet_arc.lock().await;
         let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
         SdkEngine::derive_identity_from_wallet(wallet)
     };
     let secret = derived.ok_or(SdkError::WalletNotInitialized)?;
     let out = zeroize::Zeroizing::new(*secret.as_bytes());
-    *engine.identity_secret.lock().await = Some(secret);
+    *identity_arc.lock().await = Some(secret);
     Ok(out)
 }
 
-fn resolve_gate_program_id(explicit: Option<AccountId>) -> SdkResult<AccountId> {
+async fn list_nft_programs_shared(store_arc: &Arc<Mutex<PersistentStore>>) -> Vec<AccountId> {
+    let store = store_arc.lock().await;
+    let mut programs = vec![default_nft_program_id()];
+    for raw in &store.state().nft_program_ids {
+        if let Ok(parsed) = parse_account_id(raw)
+            && !programs.contains(&parsed)
+        {
+            programs.push(parsed);
+        }
+    }
+    programs
+}
+
+pub(super) async fn list_all_nfts_shared(
+    wallet_arc: &Arc<Mutex<Option<WalletCore<TestnetSequencerClient>>>>,
+    store_arc: &Arc<Mutex<PersistentStore>>,
+    account_filter: Option<AccountId>,
+    include_empty: bool,
+) -> SdkResult<Vec<NftItemView>> {
+    {
+        let store = store_arc.lock().await;
+        if store.state().locked {
+            return Err(SdkError::WalletLocked);
+        }
+    }
+    let nft_programs = list_nft_programs_shared(store_arc).await;
+
+    struct RawHolding {
+        account_id: AccountId,
+        program_id: AccountId,
+        privacy: AccountPrivacy,
+        label: Option<String>,
+        state: nft_core::NftState,
+    }
+
+    let mut raw_holdings: Vec<RawHolding> = Vec::new();
+    let mut public_targets: Vec<(AccountId, Option<String>)> = Vec::new();
+
+    let client = {
+        let mut guard = wallet_arc.lock().await;
+        let wallet = guard.as_mut().ok_or(SdkError::WalletLocked)?;
+        if wallet
+            .storage()
+            .key_chain()
+            .private_account_ids()
+            .next()
+            .is_some()
+        {
+            ensure_private_sync_tip(wallet).await;
+        }
+        let store = store_arc.lock().await;
+        let custom_labels = &store.state().account_labels;
+        let kc = wallet.storage().key_chain();
+
+        for (acc_id, _) in kc.private_account_ids() {
+            if account_filter.is_some_and(|filter| filter != acc_id) {
+                continue;
+            }
+            let label =
+                resolve_account_label(wallet, custom_labels, acc_id, &AccountPrivacy::Private);
+            if let Some(acc) = wallet.private_account_state(acc_id) {
+                for &prog_id in &nft_programs {
+                    if let Some(bytes) = acc.data.actor_states.get(&prog_id) {
+                        match decode_nft_state(bytes.as_ref()) {
+                            Ok(Some(state)) => raw_holdings.push(RawHolding {
+                                account_id: acc_id,
+                                program_id: prog_id,
+                                privacy: AccountPrivacy::Private,
+                                label: label.clone(),
+                                state,
+                            }),
+                            Ok(None) => {}
+                            Err(e) => log::warn!(
+                                "Skipping unreadable NFT state on private account {} program {}: {:?}",
+                                acc_id,
+                                prog_id,
+                                e
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+
+        for (acc_id, _) in kc.public_account_ids() {
+            if account_filter.is_some_and(|filter| filter != acc_id) {
+                continue;
+            }
+            let label =
+                resolve_account_label(wallet, custom_labels, acc_id, &AccountPrivacy::Public);
+            public_targets.push((acc_id, label));
+        }
+
+        wallet.client().clone()
+    };
+
+    for (acc_id, label) in public_targets {
+        if let Ok(Some(acc)) =
+            <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account(&client, acc_id)
+                .await
+        {
+            for &prog_id in &nft_programs {
+                if let Some(bytes) = acc.data.actor_states.get(&prog_id) {
+                    match decode_nft_state(bytes.as_ref()) {
+                        Ok(Some(state)) => raw_holdings.push(RawHolding {
+                            account_id: acc_id,
+                            program_id: prog_id,
+                            privacy: AccountPrivacy::Public,
+                            label: label.clone(),
+                            state,
+                        }),
+                        Ok(None) => {}
+                        Err(e) => log::warn!(
+                            "Skipping unreadable NFT state on public account {} program {}: {:?}",
+                            acc_id,
+                            prog_id,
+                            e
+                        ),
+                    }
+                }
+            }
+        }
+    }
+
+    let mut def_cache: std::collections::HashMap<(AccountId, AccountId), DefinitionLookup> =
+        std::collections::HashMap::new();
+    for h in &raw_holdings {
+        let def_id = match &h.state {
+            nft_core::NftState::Master(m) => m.definition_id,
+            nft_core::NftState::Copy(c) => c.definition_id,
+            nft_core::NftState::Definition(_) => continue,
+        };
+        if let std::collections::hash_map::Entry::Vacant(entry) =
+            def_cache.entry((h.program_id, def_id))
+        {
+            let res = <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account_view(
+                &client,
+                lee::Actor::new(def_id, h.program_id),
+            )
+            .await;
+            let lookup = match res {
+                Ok(Some(acc)) => {
+                    let raw_opt = acc.data.actor_states.get(&h.program_id).map(|s| s.as_ref());
+                    DefinitionLookup::from_actor_result(Ok(raw_opt))
+                }
+                Ok(None) => DefinitionLookup::Missing,
+                Err(e) => DefinitionLookup::RpcError(format!("{:?}", e)),
+            };
+            entry.insert(lookup);
+        }
+    }
+
+    let mut items = Vec::new();
+    for h in raw_holdings {
+        let def_id = match &h.state {
+            nft_core::NftState::Master(m) => m.definition_id,
+            nft_core::NftState::Copy(c) => c.definition_id,
+            nft_core::NftState::Definition(_) => continue,
+        };
+        let lookup = def_cache
+            .get(&(h.program_id, def_id))
+            .unwrap_or(&DefinitionLookup::Missing);
+        if let Some(item) = build_nft_item_from_states(
+            h.account_id,
+            h.program_id,
+            h.privacy,
+            h.label,
+            &h.state,
+            lookup,
+        ) && (include_empty || item.is_owned)
+        {
+            items.push(item);
+        }
+    }
+
+    items.sort_by(|a, b| {
+        let name_a = a.collection_name.as_deref().unwrap_or("");
+        let name_b = b.collection_name.as_deref().unwrap_or("");
+        name_a
+            .to_lowercase()
+            .cmp(&name_b.to_lowercase())
+            .then_with(|| {
+                a.definition_id
+                    .to_string()
+                    .cmp(&b.definition_id.to_string())
+            })
+            .then_with(|| {
+                a.holding_account_id
+                    .to_string()
+                    .cmp(&b.holding_account_id.to_string())
+            })
+    });
+
+    Ok(items)
+}
+
+pub(super) async fn generate_collection_membership_proof_shared(
+    wallet_arc: &Arc<Mutex<Option<WalletCore<TestnetSequencerClient>>>>,
+    client: &TestnetSequencerClient,
+    store_arc: &Arc<Mutex<PersistentStore>>,
+    identity_arc: &Arc<Mutex<Option<crate::identity::IdentitySecret>>>,
+    req: MembershipProofRequest,
+) -> SdkResult<GeneratedMembershipProof> {
+    let root_secret =
+        resolve_membership_root_secret_shared(wallet_arc, store_arc, identity_arc).await?;
+    let (context_id, context_label) = crate::nft::proof::parse_context_id(&req.context)?;
+    let validity_blocks = req.validity_blocks.unwrap_or(DEFAULT_PROOF_VALIDITY_BLOCKS);
+
+    let holdings = list_all_nfts_shared(wallet_arc, store_arc, None, false).await?;
+    let matching_holdings = crate::nft::proof::select_owned_collection_holdings(
+        &holdings,
+        req.collection_id,
+        req.nft_program_id,
+    )?;
+    let default_holding = matching_holdings[0];
+    let mut holding_account_id = default_holding.holding_account_id;
+    let mut nft_program_id = default_holding.nft_program_id;
+    let collection_id = default_holding.definition_id;
+
+    let (anchor_block_id, chain_tip, ring_keys) = if let Some(gate_acc) = req.gate_account_id {
+        let gate_prog = resolve_gate_program_id(req.gate_program_id)?;
+        let state =
+            crate::nft::proof::fetch_onchain_gate_state(client, gate_acc, gate_prog).await?;
+        let state_prog = AccountId::new(state.nft_program_id);
+        let mut matched_holding = None;
+        for candidate in &matching_holdings {
+            if candidate.nft_program_id != state_prog {
+                continue;
+            }
+            let candidate_sk = crate::nft::proof::derive_holding_member_secret(
+                &root_secret,
+                candidate.nft_program_id,
+                collection_id,
+                candidate.holding_account_id,
+            )?;
+            if state.member_keys.contains(&candidate_sk.public_key_bytes()) {
+                matched_holding = Some(*candidate);
+                break;
+            }
+        }
+        let selected = match matched_holding {
+            Some(h) => h,
+            None => {
+                let any_same_prog = matching_holdings
+                    .iter()
+                    .any(|c| c.nft_program_id == state_prog);
+                if !any_same_prog {
+                    return Err(SdkError::ProofError {
+                        code: nft_membership_verifier::VerifyError::CollectionMismatch
+                            .code()
+                            .into(),
+                        message: "On-chain gate is bound to a different NFT program".into(),
+                    });
+                }
+                return Err(SdkError::ProofError {
+                    code: nft_membership_verifier::VerifyError::NotAMember
+                        .code()
+                        .into(),
+                    message: "No owned holding member key is registered in the gate anonymity ring"
+                        .into(),
+                });
+            }
+        };
+        holding_account_id = selected.holding_account_id;
+        nft_program_id = selected.nft_program_id;
+        if state.collection_id != *collection_id.value() {
+            return Err(SdkError::ProofError {
+                code: nft_membership_verifier::VerifyError::CollectionMismatch
+                    .code()
+                    .into(),
+                message: "On-chain gate is bound to a different NFT collection".into(),
+            });
+        }
+        let tip = match req.anchor_block_id {
+            Some(override_anchor) => override_anchor.max(state.anchor_block_id),
+            None => client
+                .get_last_block_id()
+                .await
+                .map_err(|e| SdkError::ProofError {
+                    code: nft_membership_verifier::VerifyError::AnchorUnavailable
+                        .code()
+                        .into(),
+                    message: format!("Failed querying chain tip from sequencer: {:?}", e),
+                })?,
+        };
+        (state.anchor_block_id, tip, state.member_keys)
+    } else {
+        let tip = match req.anchor_block_id {
+            Some(explicit) => explicit,
+            None => client
+                .get_last_block_id()
+                .await
+                .map_err(|e| SdkError::ProofError {
+                    code: nft_membership_verifier::VerifyError::AnchorUnavailable
+                        .code()
+                        .into(),
+                    message: format!("Failed querying chain tip from sequencer: {:?}", e),
+                })?,
+        };
+        let keys = if req.ring_keys_hex.is_empty() {
+            let sk = crate::nft::proof::derive_holding_member_secret(
+                &root_secret,
+                nft_program_id,
+                collection_id,
+                holding_account_id,
+            )?;
+            vec![sk.public_key_bytes()]
+        } else {
+            let decoded = crate::nft::proof::decode_ring_keys_hex(&req.ring_keys_hex)?;
+            let mut matched_holding = None;
+            for candidate in &matching_holdings {
+                let candidate_sk = crate::nft::proof::derive_holding_member_secret(
+                    &root_secret,
+                    candidate.nft_program_id,
+                    collection_id,
+                    candidate.holding_account_id,
+                )?;
+                if decoded.contains(&candidate_sk.public_key_bytes()) {
+                    matched_holding = Some(*candidate);
+                    break;
+                }
+            }
+            let selected = matched_holding.ok_or_else(|| SdkError::ProofError {
+                code: nft_membership_verifier::VerifyError::NotAMember
+                    .code()
+                    .into(),
+                message: "Signer member key must appear in the supplied anonymity ring".into(),
+            })?;
+            holding_account_id = selected.holding_account_id;
+            nft_program_id = selected.nft_program_id;
+            decoded
+        };
+        (tip, tip, keys)
+    };
+
+    let expires_at_block =
+        crate::nft::proof::compute_proof_block_window(anchor_block_id, chain_tip, validity_blocks)?;
+
+    let mut store = store_arc.lock().await;
+    if store.state().locked {
+        return Err(SdkError::WalletLocked);
+    }
+
+    crate::nft::proof::generate_proof_atomic_with_store(crate::nft::proof::ResolvedProofParams {
+        root_secret,
+        holding_account_id,
+        nft_program_id,
+        collection_id,
+        context_id,
+        context_label,
+        anchor_block_id,
+        expires_at_block,
+        ring_keys,
+        store: &mut store,
+    })
+}
+
+pub(super) fn resolve_gate_program_id(explicit: Option<AccountId>) -> SdkResult<AccountId> {
     if let Some(id) = explicit {
         return Ok(id);
     }

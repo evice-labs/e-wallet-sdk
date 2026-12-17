@@ -1125,7 +1125,7 @@ pub async fn main() -> Result<()> {
                         .await
                         .map_err(|e| anyhow::anyhow!("Session error: {:?}", e))?;
                     engine
-                        .grant_account(&session_id, acc_id, GrantKind::Propose)
+                        .grant_account(&session_id, acc_id, GrantKind::NftProposeTransfer)
                         .await
                         .map_err(|e| anyhow::anyhow!("Grant error: {:?}", e))?;
 
@@ -1162,7 +1162,7 @@ pub async fn main() -> Result<()> {
                         .await
                         .map_err(|e| anyhow::anyhow!("Session error: {:?}", e))?;
                     engine
-                        .grant_account(&session_id, from_id, GrantKind::Propose)
+                        .grant_account(&session_id, from_id, GrantKind::NftProposeTransfer)
                         .await
                         .map_err(|e| anyhow::anyhow!("Grant error: {:?}", e))?;
 
@@ -1515,7 +1515,7 @@ pub async fn main() -> Result<()> {
                         .await
                         .map_err(|e| anyhow::anyhow!("Session error: {:?}", e))?;
                     engine
-                        .grant_account(&session_id, acc_id, GrantKind::Propose)
+                        .grant_account(&session_id, acc_id, GrantKind::NftProposeTransfer)
                         .await
                         .map_err(|e| anyhow::anyhow!("Grant error: {:?}", e))?;
 
@@ -1559,7 +1559,7 @@ pub async fn main() -> Result<()> {
                         .await
                         .map_err(|e| anyhow::anyhow!("Session error: {:?}", e))?;
                     engine
-                        .grant_account(&session_id, from_id, GrantKind::Propose)
+                        .grant_account(&session_id, from_id, GrantKind::NftProposeTransfer)
                         .await
                         .map_err(|e| anyhow::anyhow!("Grant error: {:?}", e))?;
 
@@ -1635,7 +1635,7 @@ pub async fn main() -> Result<()> {
                         .await
                         .map_err(|e| anyhow::anyhow!("Session error: {:?}", e))?;
                     engine
-                        .grant_account(&session_id, from_id, GrantKind::Propose)
+                        .grant_account(&session_id, from_id, GrantKind::NftProposeTransfer)
                         .await
                         .map_err(|e| anyhow::anyhow!("Grant error: {:?}", e))?;
 

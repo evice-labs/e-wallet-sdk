@@ -815,6 +815,23 @@ mod tests {
         }
     }
 
+    struct ConfigurableApproval {
+        decision: crate::approval::ApprovalDecision,
+        captured: Arc<StdMutex<Vec<crate::approval::ApprovalPrompt>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ApprovalHandler for ConfigurableApproval {
+        async fn request_approval(
+            &self,
+            prompt: crate::approval::ApprovalPrompt,
+            _timeout: std::time::Duration,
+        ) -> crate::approval::ApprovalDecision {
+            self.captured.lock().unwrap().push(prompt);
+            self.decision.clone()
+        }
+    }
+
     #[derive(Clone, Default)]
     struct MockChainState {
         last_block: u64,
@@ -903,7 +920,11 @@ mod tests {
         format!("http://{}", addr)
     }
 
-    fn setup_engine_with_rpc(dir: &std::path::Path, rpc_url: &str) -> SdkEngine {
+    fn setup_engine_with_rpc_and_approval(
+        dir: &std::path::Path,
+        rpc_url: &str,
+        approval: Arc<dyn ApprovalHandler>,
+    ) -> SdkEngine {
         let mut config = SdkConfig::new(dir.to_path_buf());
         config.program_verification_enabled = false;
         let wallet_cfg = serde_json::json!({
@@ -920,7 +941,11 @@ mod tests {
         .unwrap();
 
         let client = build_wallet_client(&config.wallet_config_path, &Default::default()).unwrap();
-        SdkEngine::new(None, client, Arc::new(NoopApproval), config).unwrap()
+        SdkEngine::new(None, client, approval, config).unwrap()
+    }
+
+    fn setup_engine_with_rpc(dir: &std::path::Path, rpc_url: &str) -> SdkEngine {
+        setup_engine_with_rpc_and_approval(dir, rpc_url, Arc::new(NoopApproval))
     }
 
     #[test]
@@ -1327,5 +1352,434 @@ mod tests {
         .unwrap();
         assert!(!expired.valid);
         assert_eq!(expired.code, "PROOF_EXPIRED");
+    }
+
+    #[tokio::test]
+    async fn proof_only_session_cannot_access_accounts_balances_nfts_or_propose() {
+        use crate::api::DAppApi;
+        use crate::request::{PubTxIdentity, PubTxMention};
+        use crate::session::GrantKind;
+
+        let chain = Arc::new(StdMutex::new(MockChainState {
+            last_block: 100,
+            ..Default::default()
+        }));
+        let rpc_url = spawn_mock_sequencer(chain);
+        let dir = tempfile::tempdir().unwrap();
+        let engine = setup_engine_with_rpc(dir.path(), &rpc_url);
+        let _mnemonic = engine.create_wallet("proof-only-sec").await.unwrap();
+
+        let pub_acc = engine
+            .create_account_public(Some("Public".into()))
+            .await
+            .unwrap();
+        let priv_acc = engine
+            .create_account_private(Some("Private".into()))
+            .await
+            .unwrap();
+        let sid = engine
+            .connect("token-gate-proof-only".into(), 1)
+            .await
+            .unwrap();
+
+        engine
+            .grant_session_capability(&sid, None, GrantKind::NftMembershipProof)
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            engine.list_accounts(&sid).await.unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine.get_balance(&sid, &pub_acc).await.unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine.get_balance(&sid, &priv_acc).await.unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine.list_token_holdings(&sid).await.unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .dapp_list_nfts(&sid, pub_acc, false)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .dapp_list_nft_collections(&sid, priv_acc)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .propose_native_transfer(&sid, pub_acc, priv_acc.to_string(), 10, None)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .propose_token_transfer(&sid, pub_acc, priv_acc, AccountId::new([1u8; 32]), 5)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .propose_transaction(&sid, vec![pub_acc], vec![1, 2, 3], None)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .propose_contract_call(
+                    &sid,
+                    AccountId::new([2u8; 32]),
+                    pub_acc,
+                    vec![pub_acc],
+                    vec![1, 2],
+                    None,
+                )
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .propose_pub_tx(
+                    &sid,
+                    vec![PubTxMention {
+                        identity: PubTxIdentity::Public {
+                            account_id: pub_acc,
+                        },
+                        program_id: AccountId::new([2u8; 32]),
+                        authorizes: true,
+                    }],
+                    0,
+                    Some(pub_acc),
+                    vec![1],
+                    None,
+                )
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .propose_nft_transfer(&sid, pub_acc, priv_acc.to_string(), None, None, None)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .propose_nft_initialize_holding(
+                    &sid,
+                    pub_acc,
+                    AccountId::new([3u8; 32]),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+    }
+
+    #[tokio::test]
+    async fn private_account_nft_enumeration_requires_explicit_nft_read_and_revokes_cleanly() {
+        use crate::api::DAppApi;
+        use crate::session::GrantKind;
+
+        let chain = Arc::new(StdMutex::new(MockChainState {
+            last_block: 100,
+            ..Default::default()
+        }));
+        let rpc_url = spawn_mock_sequencer(chain);
+        let dir = tempfile::tempdir().unwrap();
+        let engine = setup_engine_with_rpc(dir.path(), &rpc_url);
+        let _mnemonic = engine.create_wallet("priv-nft-sec").await.unwrap();
+
+        let priv_acc = engine
+            .create_account_private(Some("Shielded NFT".into()))
+            .await
+            .unwrap();
+        let sid = engine.connect("nft-gallery-dapp".into(), 1).await.unwrap();
+
+        // Read + Propose fungible grants must NOT permit NFT enumeration on a private account.
+        engine
+            .grant_account(&sid, priv_acc, GrantKind::Propose)
+            .await
+            .unwrap();
+        assert!(matches!(
+            engine
+                .dapp_list_nfts(&sid, priv_acc, false)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .dapp_list_nft_collections(&sid, priv_acc)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+
+        // Grant explicit NftRead -> enumeration succeeds.
+        engine
+            .grant_account(&sid, priv_acc, GrantKind::NftRead)
+            .await
+            .unwrap();
+        assert!(
+            engine
+                .dapp_list_nfts(&sid, priv_acc, false)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            engine
+                .dapp_list_nft_collections(&sid, priv_acc)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Revoke ONLY NftRead -> NFT calls fail while fungible Read remains active.
+        assert!(
+            engine
+                .revoke_session_grant(&sid, Some(priv_acc), GrantKind::NftRead)
+                .await
+                .unwrap()
+        );
+        assert!(matches!(
+            engine
+                .dapp_list_nfts(&sid, priv_acc, false)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(engine.get_balance(&sid, &priv_acc).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn dapp_request_membership_proof_requires_explicit_approval_and_leaks_zero_identity() {
+        use crate::api::DAppApi;
+        use crate::approval::ApprovalDecision;
+        use crate::request::RequestStatus;
+        use crate::session::GrantKind;
+
+        let chain = Arc::new(StdMutex::new(MockChainState {
+            last_block: 100,
+            ..Default::default()
+        }));
+        let rpc_url = spawn_mock_sequencer(chain.clone());
+
+        let nft_prog = crate::nft::default_nft_program_id();
+        let collection_id = AccountId::new([0x33_u8; 32]);
+
+        // 1. Rejection path
+        let reject_dir = tempfile::tempdir().unwrap();
+        let reject_captured = Arc::new(StdMutex::new(Vec::new()));
+        let reject_engine = setup_engine_with_rpc_and_approval(
+            reject_dir.path(),
+            &rpc_url,
+            Arc::new(ConfigurableApproval {
+                decision: ApprovalDecision::Reject,
+                captured: reject_captured.clone(),
+            }),
+        );
+        reject_engine
+            .create_wallet("reject-pass-123")
+            .await
+            .unwrap();
+        let sid_rej = reject_engine
+            .connect("gating-reject-dapp".into(), 1)
+            .await
+            .unwrap();
+        reject_engine
+            .grant_session_capability(&sid_rej, None, GrantKind::NftMembershipProof)
+            .await
+            .unwrap();
+        let req_rej = reject_engine
+            .dapp_request_membership_proof(
+                &sid_rej,
+                MembershipProofRequest {
+                    collection_id,
+                    context: "gate-reject-check".into(),
+                    nft_program_id: None,
+                    validity_blocks: Some(200),
+                    gate_account_id: None,
+                    gate_program_id: None,
+                    ring_keys_hex: Vec::new(),
+                    anchor_block_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert_eq!(
+            reject_engine.get_request_status(&req_rej).await.unwrap(),
+            RequestStatus::Rejected
+        );
+        {
+            let prompts = reject_captured.lock().unwrap();
+            assert_eq!(prompts.len(), 1);
+            assert!(!prompts[0].grants_account_access);
+            assert!(!prompts[0].discloses.is_empty());
+            assert!(!prompts[0].does_not_disclose.is_empty());
+        }
+
+        // 2. Approval path -> ProofReady without account access & zero identity leakage
+        let approve_dir = tempfile::tempdir().unwrap();
+        let approve_captured = Arc::new(StdMutex::new(Vec::new()));
+        let approve_engine = setup_engine_with_rpc_and_approval(
+            approve_dir.path(),
+            &rpc_url,
+            Arc::new(ConfigurableApproval {
+                decision: ApprovalDecision::Approve,
+                captured: approve_captured.clone(),
+            }),
+        );
+        approve_engine
+            .create_wallet("approve-pass-123")
+            .await
+            .unwrap();
+        let holder_pub = approve_engine
+            .create_account_public(Some("NFT Owner".into()))
+            .await
+            .unwrap();
+        {
+            let mut st = chain.lock().unwrap();
+            let mut def_acc = Account::default();
+            def_acc.data.actor_states.insert(
+                nft_prog,
+                NftState::Definition(NftDefinition {
+                    name: "Gate Club".into(),
+                    printable_supply: 25,
+                    metadata: NftMetadata {
+                        standard: MetadataStandard::Simple,
+                        uri: "logos://bafygateclub".into(),
+                        creators: "Evice Labs".into(),
+                    },
+                })
+                .encode()
+                .into(),
+            );
+            st.accounts.insert(collection_id, def_acc);
+
+            let mut holder_acc = Account::default();
+            holder_acc.data.actor_states.insert(
+                nft_prog,
+                NftState::Copy(NftCopy {
+                    definition_id: collection_id,
+                    owned: true,
+                })
+                .encode()
+                .into(),
+            );
+            st.accounts.insert(holder_pub, holder_acc);
+        }
+
+        let sid_app = approve_engine
+            .connect("gating-approve-dapp".into(), 1)
+            .await
+            .unwrap();
+        approve_engine
+            .grant_session_capability(&sid_app, None, GrantKind::NftMembershipProof)
+            .await
+            .unwrap();
+        // ProofOnly still cannot list accounts!
+        assert!(matches!(
+            approve_engine.list_accounts(&sid_app).await.unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+
+        let req_ok = approve_engine
+            .dapp_request_membership_proof(
+                &sid_app,
+                MembershipProofRequest {
+                    collection_id,
+                    context: "gate-vip-channel".into(),
+                    nft_program_id: None,
+                    validity_blocks: Some(300),
+                    gate_account_id: None,
+                    gate_program_id: None,
+                    ring_keys_hex: Vec::new(),
+                    anchor_block_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let mut proof_json_opt = None;
+        for _ in 0..40 {
+            if let RequestStatus::ProofReady { proof_json } =
+                approve_engine.get_request_status(&req_ok).await.unwrap()
+            {
+                proof_json_opt = Some(proof_json);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let proof_json = proof_json_opt.expect("expected ProofReady status after approval");
+        assert!(!proof_json.contains(&holder_pub.to_string()));
+
+        let outcome = approve_engine
+            .verify_nft_membership_proof(VerifyMembershipProofRequest {
+                proof_payload: proof_json,
+                expected_collection_id: collection_id,
+                expected_context: "gate-vip-channel".into(),
+                expected_nft_program_id: Some(nft_prog),
+                gate_account_id: None,
+                gate_program_id: None,
+                anchor_block_id: None,
+                current_block: Some(110),
+                ring_keys_hex: None,
+                expected_set_root_hex: None,
+                used_context_nullifiers_hex: Vec::new(),
+                revoked_epoch_tags_hex: Vec::new(),
+                include_local_revocations: false,
+            })
+            .await
+            .unwrap();
+        assert!(outcome.valid);
+        assert_eq!(outcome.code, "VALID");
+
+        // Revoke ProofOnly capability -> subsequent proof request must fail with InsufficientGrant.
+        assert!(
+            approve_engine
+                .revoke_session_grant(&sid_app, None, GrantKind::NftMembershipProof)
+                .await
+                .unwrap()
+        );
+        assert!(matches!(
+            approve_engine
+                .dapp_request_membership_proof(
+                    &sid_app,
+                    MembershipProofRequest {
+                        collection_id,
+                        context: "gate-vip-channel".into(),
+                        nft_program_id: None,
+                        validity_blocks: Some(300),
+                        gate_account_id: None,
+                        gate_program_id: None,
+                        ring_keys_hex: Vec::new(),
+                        anchor_block_id: None,
+                    },
+                )
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
     }
 }

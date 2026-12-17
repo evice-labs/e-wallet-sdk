@@ -28,10 +28,48 @@ pub struct ApprovalPrompt {
     pub dapp_identity: String,
     pub effects: Option<String>,
     pub verification_status: Option<String>,
+    pub verification_badge: Option<String>,
+    pub verification_source: Option<String>,
+    pub discloses: Vec<String>,
+    pub does_not_disclose: Vec<String>,
+    pub grants_account_access: bool,
     pub warnings: Vec<String>,
 }
 
 impl ApprovalPrompt {
+    /// Decomposes [`crate::verifier::VerificationStatus`] into `(full_display, badge, source)`.
+    pub fn verification_parts(
+        status: &crate::verifier::VerificationStatus,
+    ) -> (String, String, Option<String>) {
+        use crate::verifier::VerificationStatus;
+        let full = status.to_string();
+        match status {
+            VerificationStatus::Verified { source } => {
+                (full, "Verified".to_string(), Some(source.clone()))
+            }
+            VerificationStatus::VerifiedExternal { source, registry } => (
+                full,
+                "Verified".to_string(),
+                Some(format!("{}, via {}", source, registry)),
+            ),
+            VerificationStatus::Community { source, registry } => (
+                full,
+                "Community".to_string(),
+                Some(format!("{}, via {}", source, registry)),
+            ),
+            VerificationStatus::Stale { source, registry } => (
+                full,
+                "Stale".to_string(),
+                Some(format!("{} (code changed), via {}", source, registry)),
+            ),
+            VerificationStatus::Unverified => (full, "Unverified".to_string(), None),
+            VerificationStatus::NotChecked { reason } => {
+                (full, "NotChecked".to_string(), Some(reason.clone()))
+            }
+            VerificationStatus::Unavailable => (full, "Unavailable".to_string(), None),
+        }
+    }
+
     /// Build a summary string from the request kind.
     pub fn auto_summary(request: &PendingRequest) -> String {
         match &request.kind {
@@ -61,13 +99,18 @@ impl ApprovalPrompt {
                 to_account,
                 definition_id,
                 holding_kind,
+                scope,
                 ..
-            } => {
-                format!(
+            } => match scope {
+                crate::request::NftTransferScope::SingleAsset => format!(
                     "Transfer single NFT ({}) from collection {} ({} -> {})",
                     holding_kind, definition_id, from_account, to_account,
-                )
-            }
+                ),
+                crate::request::NftTransferScope::CollectionWide => format!(
+                    "Collection-wide NFT authority on collection {} for {} -> {}",
+                    definition_id, from_account, to_account,
+                ),
+            },
             RequestKind::NftInitializeHolding {
                 account,
                 definition_id,
@@ -76,6 +119,16 @@ impl ApprovalPrompt {
                 format!(
                     "Initialize NFT holding on {} for collection {}",
                     account, definition_id,
+                )
+            }
+            RequestKind::NftMembershipProof {
+                collection_id,
+                context,
+                ..
+            } => {
+                format!(
+                    "Prove private ownership in collection {} for context '{}'",
+                    collection_id, context,
                 )
             }
             RequestKind::GenericCall { description, .. } => description
@@ -167,6 +220,15 @@ impl ApprovalHandler for CliApprovalHandler {
         }
         if let Some(status) = &prompt.verification_status {
             println!("║ Verification: {:<26} ║", status);
+        }
+        if !prompt.grants_account_access {
+            println!("║ Scope: Proof Only (no account access)    ║");
+        }
+        for item in &prompt.discloses {
+            println!("║ + Reveals: {:<29} ║", item);
+        }
+        for item in &prompt.does_not_disclose {
+            println!("║ - Hidden:  {:<29} ║", item);
         }
         for warning in &prompt.warnings {
             println!("║ ⚠ {:<38} ║", warning);

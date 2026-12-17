@@ -45,7 +45,9 @@ pub use nft::{
     VerifyMembershipProofRequest, default_nft_program_id, verify_nft_proof_offchain,
 };
 pub use pow::{BridgeDepositStatusView, ChannelDepositResult, PowBridgeManager, PowStatusView};
-pub use request::{PendingRequest, PubTxIdentity, PubTxMention, RequestId, RequestStatus};
+pub use request::{
+    NftTransferScope, PendingRequest, PubTxIdentity, PubTxMention, RequestId, RequestStatus,
+};
 pub use session::{GrantKind, SessionGrant, SessionId};
 
 /// SDK version string, returned by `sdk_info()`.

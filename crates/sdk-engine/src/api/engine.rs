@@ -92,6 +92,17 @@ impl SdkEngine {
         Ok(session)
     }
 
+    pub(super) async fn require_proof_grant(
+        &self,
+        session_id: &SessionId,
+    ) -> SdkResult<crate::session::Session> {
+        let session = self.validate_session(session_id).await?;
+        if !session.has_proof_grant() {
+            return Err(SdkError::InsufficientGrant);
+        }
+        Ok(session)
+    }
+
     pub async fn set_identity_secret(&self, secret: Option<crate::identity::IdentitySecret>) {
         *self.identity_secret.lock().await = secret;
     }
@@ -257,6 +268,38 @@ impl SdkEngine {
             .await
             .ok_or_else(|| SdkError::SessionNotFound(session_id.clone()))?;
         Ok(())
+    }
+
+    /// Grant any session-scoped or account-scoped [`GrantKind`] to a session.
+    pub async fn grant_session_capability(
+        &self,
+        session_id: &SessionId,
+        account: Option<AccountId>,
+        kind: GrantKind,
+    ) -> SdkResult<()> {
+        if kind.is_session_scoped() {
+            self.sessions
+                .update(session_id, |s| match kind {
+                    GrantKind::NftMembershipProof => {
+                        s.add_proof_grant();
+                    }
+                    GrantKind::IdentityRead | GrantKind::IdentityPropose => {
+                        s.add_identity_grant(kind);
+                    }
+                    _ => {}
+                })
+                .await
+                .ok_or_else(|| SdkError::SessionNotFound(session_id.clone()))?;
+            return Ok(());
+        }
+
+        let acc = account.ok_or_else(|| {
+            SdkError::InvalidArgument(format!(
+                "Grant '{}' requires a target account_id",
+                kind.as_str()
+            ))
+        })?;
+        self.grant_account(session_id, acc, kind).await
     }
 
     pub async fn set_account_label(
@@ -425,6 +468,8 @@ impl SdkEngine {
                     .update(&s.id, |sess| {
                         sess.add_grant(account_id, GrantKind::Read);
                         sess.add_grant(account_id, GrantKind::Propose);
+                        sess.add_grant(account_id, GrantKind::NftRead);
+                        sess.add_grant(account_id, GrantKind::NftProposeTransfer);
                     })
                     .await;
             }

@@ -107,12 +107,30 @@ char *e_wallet_request_accounts(struct FfiSdkEngine *engine, const char *session
 char *e_wallet_list_accounts(struct FfiSdkEngine *engine, const char *session_id);
 
 /**
- * Grant account access permission (`"read"` or `"propose"`) to a session.
+ * Grant an account-scoped permission (`"read"`, `"propose"`, `"nft_read"`, or `"nft_propose_transfer"`) to a session.
  */
 char *e_wallet_grant_account(struct FfiSdkEngine *engine,
                              const char *session_id,
                              const char *account_id,
                              const char *grant_kind);
+
+/**
+ * Grant any capability (`"nft_membership_proof"`, `"nft_read"`, `"nft_propose_transfer"`, `"read"`, `"propose"`, `"identity_read"`, `"identity_propose"`) to a session.
+ *
+ * Session-scoped capabilities such as `"nft_membership_proof"` do not require or expose an `account_id_opt`.
+ */
+char *e_wallet_grant_session_capability(struct FfiSdkEngine *engine,
+                                        const char *session_id,
+                                        const char *account_id_opt,
+                                        const char *grant_kind);
+
+/**
+ * Revoke an individual capability grant from a session without tearing down unrelated capabilities.
+ */
+char *e_wallet_revoke_session_grant(struct FfiSdkEngine *engine,
+                                    const char *session_id,
+                                    const char *account_id_opt,
+                                    const char *grant_kind);
 
 /**
  * Get native balance for a specific granted account.
@@ -413,6 +431,34 @@ char *e_wallet_verify_nft_membership_proof(struct FfiSdkEngine *engine,
                                            const char *expected_collection_id,
                                            const char *expected_context,
                                            const char *options_json_opt);
+
+/**
+ * List NFTs held by `account_id` for a dApp session with `GrantKind::NftRead`.
+ */
+char *e_wallet_dapp_list_nfts(struct FfiSdkEngine *engine,
+                              const char *session_id,
+                              const char *account_id,
+                              bool include_empty);
+
+/**
+ * List NFT collections held by `account_id` for a dApp session with `GrantKind::NftRead`.
+ */
+char *e_wallet_dapp_list_nft_collections(struct FfiSdkEngine *engine,
+                                         const char *session_id,
+                                         const char *account_id);
+
+/**
+ * Request a private collection membership proof (`ProofOnly`) via a dApp session.
+ *
+ * Requires ONLY `GrantKind::NftMembershipProof`. Does not disclose or require account access;
+ * creates an approval prompt (`status: "pending_approval"`) and resolves to `RequestStatus::ProofReady`.
+ */
+char *e_wallet_dapp_request_membership_proof(struct FfiSdkEngine *engine,
+                                             const char *session_id,
+                                             const char *collection_id,
+                                             const char *context,
+                                             uint64_t validity_blocks,
+                                             const char *options_json_opt);
 
 /**
  * Start EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/start`).
