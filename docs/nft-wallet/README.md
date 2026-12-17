@@ -43,8 +43,18 @@
   - CLI subcommands: `evice-wallet nft member-key --collection <id>`, `evice-wallet nft prove --collection <id> --context <ctx>`, and `evice-wallet nft verify --proof <file> --context <ctx>` (supporting passwordless offline verification via `--current-block`).
   - Basecamp Core Domain 10 (`getNftMembershipPublicKey`, `generateNftMembershipProof`, `verifyNftMembershipProof`) and QML `NftProofModal.qml` (`Prove Ownership` + `Verify Off-Chain` tabs).
 - **On-Chain Verifier Program (`programs/nft-gate-verifier`, `programs/nft-gate-verifier/guest`):**
-  - Stateful LEZ actor program maintaining anchored ring roots, context nullifiers, and monotonically superseded epoch tags, while enforcing LEZ consensus `ValidityWindows` (`anchor_block_id..expires_at_block`).
+  - Deployed stateful LEZ actor program maintaining anchored ring roots, context nullifiers, and monotonically superseded epoch tags, while enforcing LEZ consensus `ValidityWindows` (`anchor_block_id..expires_at_block`).
   - Deployable via `lez-dispatcher deploy --bin ... --kind nft-gate --network <standalone|testnet>` (or `just deploy-nft-gate <network>`), recording `nft_gate_verifier_program_header` in `deployments.json`.
+
+### 4. Standalone Proof-Only Capability, Granular NFT Grants & Unbundled Approvals
+- **Strict Capability Isolation (`crates/sdk-engine/src/session.rs`, `api/dapp.rs`):**
+  - `GrantKind::NftMembershipProof` operates as a standalone session-scoped `ProofOnly` capability allowing external dApps to invoke `DAppApi::dapp_request_membership_proof` without receiving `Read`/`Propose`/`NftRead`/`NftProposeTransfer`/`Identity*` privileges. Calls to `list_accounts`, `get_balance`, `list_token_holdings`, or `dapp_list_nfts` reject isolated proof-only sessions with `InsufficientGrant`.
+  - Granular NFT grants (`GrantKind::NftRead`, `GrantKind::NftProposeTransfer`) decouple private/public NFT inventory inspection (`dapp_list_nfts`, `dapp_list_nft_collections`) from NFT transfer proposals (`propose_nft_transfer`, `propose_nft_initialize_holding`).
+  - `OwnerApi::revoke_session_grant` selectively revokes a single capability or account grant from `SettingsModal.qml`, immediately blocking subsequent requests while leaving unrelated grants intact.
+- **Unbundled Approval UX & FFI Exports (`crates/sdk-engine/src/{request.rs,approval.rs}`, `crates/sdk-ffi/src/{dapp.rs,lib.rs}`):**
+  - `dapp_request_membership_proof` returns `pending_approval` (`RequestKind::NftMembershipProof`), triggers an explicit informed-consent prompt listing exact disclosed vs private fields and `grants_account_access: false`, and resolves cleanly to `RequestStatus::ProofReady { proof_json }` (`"proof_ready"`) upon user confirmation.
+  - `NftTransferScope::{SingleAsset, CollectionWide}` surfaces single-asset vs collection-wide authority scopes in approval prompts alongside full program verification status (`VerificationStatus`).
+  - C-ABI session capability & dApp exports: `e_wallet_grant_session_capability`, `e_wallet_revoke_session_grant`, `e_wallet_dapp_list_nfts`, `e_wallet_dapp_list_nft_collections`, and `e_wallet_dapp_request_membership_proof`.
 
 ## Off-Chain Verifier Parameters & State Snapshot Requirements
 

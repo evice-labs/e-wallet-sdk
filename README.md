@@ -72,9 +72,12 @@ e-wallet-sdk/
 - Grants are assigned per-account and per-capability with specific privileges:
   - `GrantKind::Read`: Permission to inspect balances and program states.
   - `GrantKind::Propose`: Permission to submit transaction proposals for user approval.
+  - `GrantKind::NftRead`: Permission to enumerate owned NFTs and collections without granting fungible or transaction authority.
+  - `GrantKind::NftProposeTransfer`: Permission to propose NFT transfers and holding initialization for user approval.
+  - `GrantKind::NftMembershipProof`: Session-scoped capability (`ProofOnly` mode) permitting `dapp_request_membership_proof` with zero access to accounts, balances, token holdings, or transactions.
   - `GrantKind::IdentityRead`: Permission to read public identity commitments and derive scoped nullifiers.
   - `GrantKind::IdentityPropose`: Permission to sign cryptographic attestations and construct threshold registration payloads.
-- Sessions include automatic timestamped expiration (`DEFAULT_SESSION_DURATION`).
+- Individual grants and session-scoped capabilities can be revoked selectively via `OwnerApi::revoke_session_grant` without dropping unrelated grants, and sessions include automatic timestamped expiration (`DEFAULT_SESSION_DURATION`).
 
 #### 2. Immutable Requests & Intent Hashing (`request.rs`)
 
