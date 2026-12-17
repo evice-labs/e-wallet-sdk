@@ -909,7 +909,10 @@ async fn wait_for_submitted_tx(
             RequestStatus::Failed { reason } => {
                 panic!("{label} failed: {reason}");
             }
-            RequestStatus::Rejected | RequestStatus::Cancelled | RequestStatus::TimedOut => {
+            RequestStatus::Rejected
+            | RequestStatus::Cancelled
+            | RequestStatus::TimedOut
+            | RequestStatus::ProofReady { .. } => {
                 panic!("{label} ended with {status:?}");
             }
             RequestStatus::PendingApproval | RequestStatus::Approved => {
