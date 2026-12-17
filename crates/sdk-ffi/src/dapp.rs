@@ -115,7 +115,7 @@ pub unsafe extern "C" fn e_wallet_list_accounts(
     })
 }
 
-/// Grant account access permission (`"read"` or `"propose"`) to a session.
+/// Grant an account-scoped permission (`"read"`, `"propose"`, `"nft_read"`, or `"nft_propose_transfer"`) to a session.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn e_wallet_grant_account(
     engine: *mut FfiSdkEngine,
@@ -141,14 +141,23 @@ pub unsafe extern "C" fn e_wallet_grant_account(
         };
 
         let sid = SessionId(sess_str.to_string());
-        let acc = match AccountId::from_str(acc_str) {
+        let acc = match parse_account_id_str(acc_str) {
             Ok(a) => a,
-            Err(e) => return error_json(&format!("Invalid account ID: {:?}", e)),
+            Err(e) => return error_json(&format!("Invalid account ID: {}", e)),
         };
-        let kind = match kind_str.to_lowercase().as_str() {
-            "read" => GrantKind::Read,
-            "propose" => GrantKind::Propose,
-            _ => return error_json("Invalid grant kind (must be 'read' or 'propose')"),
+        let kind = match GrantKind::parse_str(kind_str) {
+            Some(k) if !k.is_session_scoped() => k,
+            Some(k) => {
+                return error_json(&format!(
+                    "Grant '{}' is session-scoped; use e_wallet_grant_session_capability",
+                    k.as_str()
+                ));
+            }
+            None => {
+                return error_json(
+                    "Invalid grant kind (must be 'read', 'propose', 'nft_read', or 'nft_propose_transfer')",
+                );
+            }
         };
 
         let ffi = unsafe { &*engine };
@@ -157,6 +166,115 @@ pub unsafe extern "C" fn e_wallet_grant_account(
             .block_on(ffi.engine.grant_account(&sid, acc, kind))
         {
             Ok(_) => success_json(),
+            Err(e) => error_json(&format!("{:?}", e)),
+        }
+    })
+}
+
+/// Grant any capability (`"nft_membership_proof"`, `"nft_read"`, `"nft_propose_transfer"`, `"read"`, `"propose"`, `"identity_read"`, `"identity_propose"`) to a session.
+///
+/// Session-scoped capabilities such as `"nft_membership_proof"` do not require or expose an `account_id_opt`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_grant_session_capability(
+    engine: *mut FfiSdkEngine,
+    session_id: *const c_char,
+    account_id_opt: *const c_char,
+    grant_kind: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let sess_str = match unsafe { parse_c_str(session_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let acc_opt = match unsafe { parse_c_str_optional(account_id_opt) } {
+            Ok(Some(s)) => match parse_account_id_str(s) {
+                Ok(a) => Some(a),
+                Err(e) => return error_json(&format!("Invalid account ID: {}", e)),
+            },
+            Ok(None) => None,
+            Err(e) => return error_json(e),
+        };
+        let kind_str = match unsafe { parse_c_str(grant_kind) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let Some(kind) = GrantKind::parse_str(kind_str) else {
+            return error_json(
+                "Invalid grant_kind (expected read, propose, nft_read, nft_propose_transfer, nft_membership_proof, identity_read, or identity_propose)",
+            );
+        };
+
+        let sid = SessionId(sess_str.to_string());
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.grant_session_capability(&sid, acc_opt, kind))
+        {
+            Ok(_) => {
+                let json = serde_json::json!({
+                    "ok": true,
+                    "session_id": sid.0,
+                    "grant_kind": kind.as_str(),
+                    "account_id": acc_opt.map(|a| a.to_string()),
+                });
+                to_c_string(&json.to_string())
+            }
+            Err(e) => error_json(&format!("{:?}", e)),
+        }
+    })
+}
+
+/// Revoke an individual capability grant from a session without tearing down unrelated capabilities.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_revoke_session_grant(
+    engine: *mut FfiSdkEngine,
+    session_id: *const c_char,
+    account_id_opt: *const c_char,
+    grant_kind: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let sess_str = match unsafe { parse_c_str(session_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let acc_opt = match unsafe { parse_c_str_optional(account_id_opt) } {
+            Ok(Some(s)) => match parse_account_id_str(s) {
+                Ok(a) => Some(a),
+                Err(e) => return error_json(&format!("Invalid account ID: {}", e)),
+            },
+            Ok(None) => None,
+            Err(e) => return error_json(e),
+        };
+        let kind_str = match unsafe { parse_c_str(grant_kind) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let Some(kind) = GrantKind::parse_str(kind_str) else {
+            return error_json(
+                "Invalid grant_kind (expected read, propose, nft_read, nft_propose_transfer, nft_membership_proof, identity_read, or identity_propose)",
+            );
+        };
+
+        let sid = SessionId(sess_str.to_string());
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.revoke_session_grant(&sid, acc_opt, kind))
+        {
+            Ok(revoked) => {
+                let json = serde_json::json!({
+                    "ok": true,
+                    "revoked": revoked,
+                    "grant_kind": kind.as_str(),
+                });
+                to_c_string(&json.to_string())
+            }
             Err(e) => error_json(&format!("{:?}", e)),
         }
     })

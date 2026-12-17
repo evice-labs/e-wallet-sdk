@@ -724,7 +724,39 @@ mod tests {
             )
         });
 
+        // Fungible "propose" alone must be rejected by NFT transfer (requires explicit nft_propose_transfer).
         let to_cstr = CString::new(pub_id).unwrap();
+        let reject_fungible_only = read_and_free_json(unsafe {
+            e_wallet_propose_nft_transfer(
+                engine,
+                sid.as_ptr(),
+                priv_cstr.as_ptr(),
+                to_cstr.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        });
+        assert_eq!(reject_fungible_only["ok"], false);
+        assert!(
+            reject_fungible_only["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("InsufficientGrant"),
+            "expected InsufficientGrant without nft_propose_transfer, got {:?}",
+            reject_fungible_only
+        );
+
+        // Grant explicit nft_propose_transfer -> passes capability check and rejects unowned holding.
+        let nft_grant_kind = CString::new("nft_propose_transfer").unwrap();
+        let g2 = read_and_free_json(unsafe {
+            e_wallet_grant_account(
+                engine,
+                sid.as_ptr(),
+                priv_cstr.as_ptr(),
+                nft_grant_kind.as_ptr(),
+            )
+        });
+        assert_eq!(g2["ok"], true);
         let reject_tx = read_and_free_json(unsafe {
             e_wallet_propose_nft_transfer(
                 engine,
@@ -736,6 +768,14 @@ mod tests {
             )
         });
         assert_eq!(reject_tx["ok"], false);
+        assert!(
+            !reject_tx["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("InsufficientGrant"),
+            "expected ownership error rather than InsufficientGrant, got {:?}",
+            reject_tx
+        );
 
         unsafe { e_wallet_engine_free(engine) };
         let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -1008,6 +1048,172 @@ mod tests {
         });
         assert_eq!(inv_err["valid"], false);
         assert_eq!(inv_err["code"], "INVALID_PROOF");
+
+        unsafe { e_wallet_engine_free(engine) };
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_ffi_proof_only_isolation_unbundled_grants_and_revocation() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("test_e_wallet_proof_only_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let path_str = CString::new(tmp_dir.to_str().unwrap()).unwrap();
+
+        let engine = unsafe { e_wallet_engine_new(path_str.as_ptr()) };
+        assert!(!engine.is_null());
+
+        let cb_res = unsafe {
+            e_wallet_set_approval_callback(engine, mock_sync_reject_cb, std::ptr::null_mut())
+        };
+        unsafe { e_wallet_free_string(cb_res) };
+
+        let pass = CString::new("proof-only-ffi-pass").unwrap();
+        assert_eq!(
+            read_and_free_json(unsafe { e_wallet_create_wallet(engine, pass.as_ptr()) })["ok"],
+            true
+        );
+
+        let pub_res = read_and_free_json(unsafe {
+            e_wallet_create_account_public(engine, CString::new("Holder").unwrap().as_ptr())
+        });
+        assert_eq!(pub_res["ok"], true);
+        let pub_id = pub_res["account_id"].as_str().unwrap().to_string();
+
+        let conn = read_and_free_json(unsafe {
+            e_wallet_connect(engine, CString::new("token_gate_app").unwrap().as_ptr(), 1)
+        });
+        assert_eq!(conn["ok"], true);
+        let sid_str = conn["session_id"].as_str().unwrap().to_string();
+        let c_sid = CString::new(sid_str.as_str()).unwrap();
+        let c_acc = CString::new(pub_id.as_str()).unwrap();
+
+        // Grant ProofOnly capability without account access.
+        let cap_proof = CString::new("nft_membership_proof").unwrap();
+        let grant_res = read_and_free_json(unsafe {
+            e_wallet_grant_session_capability(
+                engine,
+                c_sid.as_ptr(),
+                std::ptr::null(),
+                cap_proof.as_ptr(),
+            )
+        });
+        assert_eq!(grant_res["ok"], true);
+
+        // Session list reports human-readable label, disclosure, and proof_only=true.
+        let sessions_res = read_and_free_json(unsafe { e_wallet_list_sessions(engine) });
+        assert_eq!(sessions_res["ok"], true);
+        let sess_obj = sessions_res["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session_id"].as_str() == Some(sid_str.as_str()))
+            .expect("session should be listed");
+        assert_eq!(sess_obj["proof_only"], true);
+        assert!(sess_obj["grants"].as_array().unwrap().is_empty());
+        let caps = sess_obj["capabilities"].as_array().unwrap();
+        assert_eq!(caps.len(), 1);
+        assert_eq!(caps[0]["kind"], "nft_membership_proof");
+        assert!(!caps[0]["label"].as_str().unwrap_or("").is_empty());
+        assert!(
+            caps[0]["disclosure"]
+                .as_str()
+                .unwrap_or("")
+                .contains("membership proofs")
+        );
+
+        // ProofOnly cannot enumerate accounts, read balances, list NFTs, or propose transfers.
+        assert_eq!(
+            read_and_free_json(unsafe { e_wallet_list_accounts(engine, c_sid.as_ptr()) })["ok"],
+            false
+        );
+        assert_eq!(
+            read_and_free_json(unsafe {
+                e_wallet_get_balance(engine, c_sid.as_ptr(), c_acc.as_ptr())
+            })["ok"],
+            false
+        );
+        assert_eq!(
+            read_and_free_json(unsafe {
+                e_wallet_dapp_list_nfts(engine, c_sid.as_ptr(), c_acc.as_ptr(), false)
+            })["ok"],
+            false
+        );
+        assert_eq!(
+            read_and_free_json(unsafe {
+                e_wallet_dapp_list_nft_collections(engine, c_sid.as_ptr(), c_acc.as_ptr())
+            })["ok"],
+            false
+        );
+        assert_eq!(
+            read_and_free_json(unsafe {
+                e_wallet_propose_native_transfer(
+                    engine,
+                    c_sid.as_ptr(),
+                    c_acc.as_ptr(),
+                    c_acc.as_ptr(),
+                    CString::new("10").unwrap().as_ptr(),
+                )
+            })["ok"],
+            false
+        );
+        assert_eq!(
+            read_and_free_json(unsafe {
+                e_wallet_propose_nft_transfer(
+                    engine,
+                    c_sid.as_ptr(),
+                    c_acc.as_ptr(),
+                    c_acc.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                )
+            })["ok"],
+            false
+        );
+
+        // ProofOnly CAN submit a membership proof approval request (rejected by callback -> status "rejected").
+        let c_col = CString::new(AccountId::new([0x44; 32]).to_string()).unwrap();
+        let c_ctx = CString::new("ffi-proof-only-gate").unwrap();
+        let proof_req = read_and_free_json(unsafe {
+            e_wallet_dapp_request_membership_proof(
+                engine,
+                c_sid.as_ptr(),
+                c_col.as_ptr(),
+                c_ctx.as_ptr(),
+                600,
+                std::ptr::null(),
+            )
+        });
+        assert_eq!(proof_req["ok"], true);
+        let req_id = CString::new(proof_req["request_id"].as_str().unwrap()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let st_res =
+            read_and_free_json(unsafe { e_wallet_get_request_status(engine, req_id.as_ptr()) });
+        assert_eq!(st_res["status"], "rejected");
+
+        // Individual capability revocation revokes ProofOnly cleanly.
+        let rev_res = read_and_free_json(unsafe {
+            e_wallet_revoke_session_grant(
+                engine,
+                c_sid.as_ptr(),
+                std::ptr::null(),
+                cap_proof.as_ptr(),
+            )
+        });
+        assert_eq!(rev_res["ok"], true);
+        assert_eq!(rev_res["revoked"], true);
+
+        let proof_req_after = read_and_free_json(unsafe {
+            e_wallet_dapp_request_membership_proof(
+                engine,
+                c_sid.as_ptr(),
+                c_col.as_ptr(),
+                c_ctx.as_ptr(),
+                600,
+                std::ptr::null(),
+            )
+        });
+        assert_eq!(proof_req_after["ok"], false);
 
         unsafe { e_wallet_engine_free(engine) };
         let _ = std::fs::remove_dir_all(&tmp_dir);
