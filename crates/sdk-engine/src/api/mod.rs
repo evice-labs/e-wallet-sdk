@@ -649,6 +649,29 @@ pub(super) fn build_wallet_client(
     Ok(client)
 }
 
+pub(super) const MAX_AUTO_SYNC_BLOCK_GAP: u64 = 64;
+
+pub(super) fn should_auto_sync_gap(tip: u64, last_synced: u64) -> bool {
+    tip > last_synced && tip.saturating_sub(last_synced) <= MAX_AUTO_SYNC_BLOCK_GAP
+}
+
+/// Syncs the private-account nullifier cache only when the wallet trails chain tip by at most
+/// `MAX_AUTO_SYNC_BLOCK_GAP` blocks, preventing unintentional thousand-block scans.
+pub(super) async fn sync_if_within_gap(wallet: &mut WalletCore<TestnetSequencerClient>) {
+    if let Ok(tip) = wallet.get_last_block_id().await {
+        let last_synced = wallet.storage().last_synced_block();
+        if should_auto_sync_gap(tip, last_synced) {
+            let _ = wallet.sync_to_latest_block().await;
+        } else if tip > last_synced {
+            log::warn!(
+                "Skipping automatic block sync: gap of {} blocks exceeds limit {}",
+                tip.saturating_sub(last_synced),
+                MAX_AUTO_SYNC_BLOCK_GAP
+            );
+        }
+    }
+}
+
 pub(super) async fn ensure_private_sync_tip(wallet: &mut WalletCore<TestnetSequencerClient>) {
     if wallet.storage().last_synced_block() == 0 {
         let any_initialized = wallet
@@ -970,5 +993,18 @@ mod tests {
         assert!(parse_foreign_recipient("PublicKey/badhex").is_err());
         assert!(parse_foreign_recipient("PrivateKeys/deadbeef").is_err());
         assert!(parse_foreign_recipient("PrivateKeys/deadbeef:cafe").is_err());
+    }
+
+    #[test]
+    fn auto_sync_gap_guard_bounds_scans() {
+        assert!(!should_auto_sync_gap(100, 100));
+        assert!(!should_auto_sync_gap(90, 100));
+        assert!(should_auto_sync_gap(101, 100));
+        assert!(should_auto_sync_gap(100 + MAX_AUTO_SYNC_BLOCK_GAP, 100));
+        assert!(!should_auto_sync_gap(
+            100 + MAX_AUTO_SYNC_BLOCK_GAP + 1,
+            100
+        ));
+        assert!(!should_auto_sync_gap(23_066, 13_197));
     }
 }

@@ -521,6 +521,17 @@ pub async fn discover_pending_nft_credits(
     wallet: &mut WalletCore<TestnetSequencerClient>,
     nft_program_ids: &[AccountId],
 ) -> SdkResult<Vec<(PendingMessage, PendingNftCreditView)>> {
+    // Avoid triggering upstream `sync_to_latest_block()` inside `owned_pending_messages()`
+    // when the wallet holds no private accounts that could open sealed messages.
+    if wallet
+        .storage()
+        .key_chain()
+        .private_accounts()
+        .next()
+        .is_none()
+    {
+        return Ok(Vec::new());
+    }
     let pending = wallet
         .owned_pending_messages()
         .await

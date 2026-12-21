@@ -246,12 +246,7 @@ impl DAppApi for SdkEngine {
                     };
 
                     ensure_private_sync_tip(w).await;
-                    if let Ok(tip) = w.get_last_block_id().await {
-                        let last_synced = w.storage().last_synced_block();
-                        if tip > last_synced && tip.saturating_sub(last_synced) <= 64 {
-                            let _ = w.sync_to_latest_block().await;
-                        }
-                    }
+                    sync_if_within_gap(w).await;
 
                     let sender = if is_from_private {
                         wallet::AccountIdentity::PrivateOwned(from)
@@ -298,7 +293,7 @@ impl DAppApi for SdkEngine {
                                     tx_hash,
                                     e
                                 );
-                                let _ = w.sync_to_latest_block().await;
+                                sync_if_within_gap(w).await;
                             }
                             requests
                                 .set_status(&rid, RequestStatus::Submitted { tx_hash })
@@ -1245,12 +1240,7 @@ impl DAppApi for SdkEngine {
                     };
 
                     ensure_private_sync_tip(w).await;
-                    if let Ok(tip) = w.get_last_block_id().await {
-                        let last_synced = w.storage().last_synced_block();
-                        if tip > last_synced && tip.saturating_sub(last_synced) <= 64 {
-                            let _ = w.sync_to_latest_block().await;
-                        }
-                    }
+                    sync_if_within_gap(w).await;
 
                     let sender = if is_from_private {
                         wallet::AccountIdentity::PrivateOwned(from_account)
@@ -1295,7 +1285,7 @@ impl DAppApi for SdkEngine {
                                     tx_hash,
                                     e
                                 );
-                                let _ = w.sync_to_latest_block().await;
+                                sync_if_within_gap(w).await;
                             }
                             requests
                                 .set_status(&rid, RequestStatus::Submitted { tx_hash })
@@ -1431,12 +1421,7 @@ impl DAppApi for SdkEngine {
                     };
 
                     ensure_private_sync_tip(w).await;
-                    if let Ok(tip) = w.get_last_block_id().await {
-                        let last_synced = w.storage().last_synced_block();
-                        if tip > last_synced && tip.saturating_sub(last_synced) <= 64 {
-                            let _ = w.sync_to_latest_block().await;
-                        }
-                    }
+                    sync_if_within_gap(w).await;
 
                     let holder = if is_private {
                         wallet::AccountIdentity::PrivateOwned(account)
@@ -1465,7 +1450,7 @@ impl DAppApi for SdkEngine {
                                     tx_hash,
                                     e
                                 );
-                                let _ = w.sync_to_latest_block().await;
+                                sync_if_within_gap(w).await;
                             }
                             requests
                                 .set_status(&rid, RequestStatus::Submitted { tx_hash })
