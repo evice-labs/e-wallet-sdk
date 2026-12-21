@@ -824,7 +824,7 @@ impl OwnerApi for SdkEngine {
                     tx_hash,
                     e
                 );
-                let _ = wallet.sync_to_latest_block().await;
+                sync_if_within_gap(wallet).await;
             }
             tx_hashes.push(hex::encode(tx_hash));
         }
