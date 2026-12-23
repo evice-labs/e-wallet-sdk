@@ -104,10 +104,14 @@ deploy-program bin network="standalone":
 deploy-nft-gate network="standalone":
     cargo run -p lez-dispatcher -- deploy --bin programs/nft-gate-verifier/guest/target/riscv32im-risc0-zkvm-elf/release/nft-gate-verifier --kind nft-gate --network {{network}}
 
-# Submit an on-chain testimonial attributed to SUBMISSION_ID
+# Submit an on-chain testimonial attributed to submissions.json (wallet)
 submit-testimonial text username="":
     cargo run -p lez-dispatcher -- submit-testimonial --text "{{text}}"
 
 # Run the testimonial adoption evidence audit tool
 audit-evidence:
     cargo run -p evidence-tool
+
+# Run the NFT token-gating adoption evidence audit tool
+audit-nft-gate:
+    cargo run -p evidence-tool -- --mode nft-gate
