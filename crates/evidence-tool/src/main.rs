@@ -1,8 +1,8 @@
-//! Evidence audit utility for on-chain testimonials and private NFT token-gating actions.
+//! Evidence tool.
 //!
 //! Supports two modes:
-//! - `--mode testimonial` (default): scans on-chain testimonial records attributed to `SUBMISSION_ID`
-//! - `--mode nft-gate`: scans `nft_gate_verifier::GateVerifiedEvent` payloads attributed to `NFT_GATE_SUBMISSION_ID`
+//! - `--mode testimonial` (default): scans on-chain testimonial records attributed to `submissions.json` (`wallet`)
+//! - `--mode nft-gate`: scans `nft_gate_verifier::GateVerifiedEvent` payloads attributed to `submissions.json` (`nft`)
 
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -17,10 +17,19 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use testimonial_program::TestimonialState;
 
+const EMBEDDED_SUBMISSIONS: &str = include_str!("../../../submissions.json");
 const DEFAULT_TESTIMONIAL_SUBMISSION_HASH: &str =
     "9fe74e5ac5ff1825788819c25a90845d5b67439e7cbd3bc0b6368de1e85debbd";
 const DEFAULT_NFT_GATE_SUBMISSION_LABEL: &str = "c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01";
 const GATE_EVENT_BORSH_LEN: usize = 144; // 4 * 32 + 2 * 8
+
+#[derive(Deserialize, Debug, Default)]
+struct SubmissionsConfig {
+    wallet: Option<String>,
+    nft: Option<String>,
+    #[allow(dead_code)]
+    blockchain: Option<String>,
+}
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 enum AuditMode {
@@ -43,20 +52,37 @@ fn normalize_submission_id(raw: &str) -> String {
     }
 }
 
+fn resolve_submission_from_json(raw_json: &str, mode: AuditMode) -> Option<String> {
+    let cfg: SubmissionsConfig = serde_json::from_str(raw_json).ok()?;
+    let entry = match mode {
+        AuditMode::Testimonial => cfg.wallet,
+        AuditMode::NftGate => cfg.nft,
+    }?;
+    let trimmed = entry.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(normalize_submission_id(trimmed))
+    }
+}
+
 fn get_default_submission_id(mode: AuditMode) -> Option<String> {
+    if let Ok(raw) = std::fs::read_to_string("submissions.json")
+        && let Some(id) = resolve_submission_from_json(&raw, mode)
+    {
+        return Some(id);
+    }
+    if mode == AuditMode::Testimonial
+        && let Ok(raw) = std::fs::read_to_string("SUBMISSION_ID")
+    {
+        return Some(normalize_submission_id(&raw));
+    }
+    if let Some(id) = resolve_submission_from_json(EMBEDDED_SUBMISSIONS, mode) {
+        return Some(id);
+    }
     match mode {
-        AuditMode::Testimonial => {
-            if let Ok(raw) = std::fs::read_to_string("SUBMISSION_ID") {
-                return Some(normalize_submission_id(&raw));
-            }
-            Some(DEFAULT_TESTIMONIAL_SUBMISSION_HASH.to_string())
-        }
-        AuditMode::NftGate => {
-            if let Ok(raw) = std::fs::read_to_string("NFT_GATE_SUBMISSION_ID") {
-                return Some(normalize_submission_id(&raw));
-            }
-            Some(normalize_submission_id(DEFAULT_NFT_GATE_SUBMISSION_LABEL))
-        }
+        AuditMode::Testimonial => Some(DEFAULT_TESTIMONIAL_SUBMISSION_HASH.to_string()),
+        AuditMode::NftGate => Some(normalize_submission_id(DEFAULT_NFT_GATE_SUBMISSION_LABEL)),
     }
 }
 
@@ -739,5 +765,19 @@ mod tests {
         passing.insert("2026-12".into(), 60);
         passing.insert("2027-01".into(), 40);
         assert!(nft_gate_criteria_met(100, 100, &passing));
+    }
+
+    #[test]
+    fn resolves_submission_ids_from_submissions_json() {
+        let wallet_id = resolve_submission_from_json(EMBEDDED_SUBMISSIONS, AuditMode::Testimonial)
+            .expect("wallet submission id");
+        assert_eq!(wallet_id, DEFAULT_TESTIMONIAL_SUBMISSION_HASH);
+
+        let nft_id = resolve_submission_from_json(EMBEDDED_SUBMISSIONS, AuditMode::NftGate)
+            .expect("nft submission id");
+        assert_eq!(
+            nft_id,
+            normalize_submission_id(DEFAULT_NFT_GATE_SUBMISSION_LABEL)
+        );
     }
 }

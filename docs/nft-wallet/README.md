@@ -59,7 +59,7 @@
   - `NftTransferScope::{SingleAsset, CollectionWide}` surfaces single-asset vs collection-wide authority scopes in approval prompts alongside full program verification status (`VerificationStatus`).
   - `RequestStatusDto` surfaces optional `block_id` on confirmed requests.
   - C-ABI session capability & dApp exports: `e_wallet_grant_session_capability`, `e_wallet_revoke_session_grant`, `e_wallet_dapp_list_nfts`, `e_wallet_dapp_list_nft_collections`, `e_wallet_dapp_request_membership_proof`, `e_wallet_get_nft_gate_state`, and `e_wallet_dapp_submit_nft_gate_proof`.
-  - Adoption auditing: `evidence-tool --mode nft-gate` scans Borsh `GateVerifiedEvent` records matching `NFT_GATE_SUBMISSION_ID` (default `c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01`), counts distinct `(context_id, context_nullifier)` pairs, and checks monthly dispersion.
+  - Adoption auditing: `evidence-tool --mode nft-gate` scans Borsh `GateVerifiedEvent` records matching the `nft` entry in `submissions.json` (default `c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01`), counts distinct `(context_id, context_nullifier)` pairs, and checks monthly dispersion.
 
 ## Off-Chain Verifier Parameters & State Snapshot Requirements
 

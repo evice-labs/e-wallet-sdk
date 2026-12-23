@@ -20,9 +20,9 @@ cargo run --quiet --bin evice-wallet -- info
 echo "[3/4] Name resolution (offline):"
 cargo run --quiet --bin evice-wallet -- resolve alice.lez
 
-# Step 4: Show submission ID
-echo "[4/4] Submission ID:"
-cat SUBMISSION_ID
+# Step 4: Show submission IDs
+echo "[4/4] Submission IDs:"
+cat submissions.json
 
 echo ""
 echo "[DEMO COMPLETE!]"

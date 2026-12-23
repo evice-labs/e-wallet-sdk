@@ -170,12 +170,40 @@ fn resolve_payer_id(
     Ok(first)
 }
 
+#[derive(Deserialize, Debug, Default)]
+struct SubmissionsConfig {
+    wallet: Option<String>,
+    #[allow(dead_code)]
+    nft: Option<String>,
+    #[allow(dead_code)]
+    blockchain: Option<String>,
+}
+
 fn get_default_submission_id() -> Result<[u8; 32]> {
-    let raw =
-        std::fs::read_to_string("SUBMISSION_ID").context("Could not read SUBMISSION_ID file")?;
-    let trimmed = raw.trim();
+    const EMBEDDED_SUBMISSIONS: &str = include_str!("../../../submissions.json");
+    let raw_json = std::fs::read_to_string("submissions.json")
+        .unwrap_or_else(|_| EMBEDDED_SUBMISSIONS.to_string());
+    let cfg: SubmissionsConfig =
+        serde_json::from_str(&raw_json).context("Failed to parse submissions.json")?;
+    let entry = cfg
+        .wallet
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .context("Missing 'wallet' entry in submissions.json")?;
+    let clean_hex = entry
+        .strip_prefix("0x")
+        .or_else(|| entry.strip_prefix("0X"))
+        .unwrap_or(entry);
+    if clean_hex.len() == 64 && clean_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let bytes = hex::decode(clean_hex).context("Invalid hex wallet submission_id")?;
+        let arr: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("wallet submission_id must be 32 bytes"))?;
+        return Ok(arr);
+    }
     let mut hasher = Sha256::new();
-    hasher.update(trimmed.as_bytes());
+    hasher.update(entry.as_bytes());
     Ok(hasher.finalize().into())
 }
 
@@ -268,7 +296,7 @@ enum Commands {
         )]
         network: String,
     },
-    /// Submit an on-chain testimonial attributed to SUBMISSION_ID
+    /// Submit an on-chain testimonial attributed to submissions.json (`wallet`)
     SubmitTestimonial {
         #[arg(long, help = "Testimonial text message (max 280 bytes)")]
         text: String,
@@ -276,7 +304,7 @@ enum Commands {
         username: Option<String>,
         #[arg(
             long,
-            help = "Hex-encoded 32-byte submission identifier (defaults to SUBMISSION_ID file)"
+            help = "Hex-encoded 32-byte submission identifier (defaults to 'wallet' in submissions.json)"
         )]
         submission_id: Option<String>,
         #[arg(long, help = "Target program header (defaults to deployments.json)")]
