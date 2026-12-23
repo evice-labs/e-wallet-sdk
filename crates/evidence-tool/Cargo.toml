@@ -11,7 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 testimonial-program.workspace = true
+nft-gate-verifier.workspace = true
 
+borsh.workspace = true
 clap.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
