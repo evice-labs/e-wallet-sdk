@@ -45,6 +45,8 @@
 - **On-Chain Verifier Program (`programs/nft-gate-verifier`, `programs/nft-gate-verifier/guest`):**
   - Deployed stateful LEZ actor program maintaining anchored ring roots, context nullifiers, and monotonically superseded epoch tags, while enforcing LEZ consensus `ValidityWindows` (`anchor_block_id..expires_at_block`).
   - Deployable via `lez-dispatcher deploy --bin ... --kind nft-gate --network <standalone|testnet>` (or `just deploy-nft-gate <network>`), recording `nft_gate_verifier_program_header` in `deployments.json`.
+  - Gate administration helpers: `lez-dispatcher init-nft-gate`, `lez-dispatcher register-gate-members`, and `lez-dispatcher inspect-nft-gate`.
+  - Worked pure-Rust off-chain verification example: `cargo run --example offchain_verify -p nft-membership-prover` ([`offchain_verify.rs`](../../crates/nft-membership/prover/examples/offchain_verify.rs)).
 
 ### 4. Standalone Proof-Only Capability, Granular NFT Grants & Unbundled Approvals
 - **Strict Capability Isolation (`crates/sdk-engine/src/session.rs`, `api/dapp.rs`):**
@@ -53,8 +55,11 @@
   - `OwnerApi::revoke_session_grant` selectively revokes a single capability or account grant from `SettingsModal.qml`, immediately blocking subsequent requests while leaving unrelated grants intact.
 - **Unbundled Approval UX & FFI Exports (`crates/sdk-engine/src/{request.rs,approval.rs}`, `crates/sdk-ffi/src/{dapp.rs,lib.rs}`):**
   - `dapp_request_membership_proof` returns `pending_approval` (`RequestKind::NftMembershipProof`), triggers an explicit informed-consent prompt listing exact disclosed vs private fields and `grants_account_access: false`, and resolves cleanly to `RequestStatus::ProofReady { proof_json }` (`"proof_ready"`) upon user confirmation.
+  - `DAppApi::dapp_get_nft_gate_state` reads initialized on-chain `GateState` without requiring account access or wallet unlock. `DAppApi::dapp_submit_nft_gate_proof` requires only `GrantKind::NftMembershipProof` (`ProofOnly`), runs deterministic pre-flight verification against live `GateState` before creating an approval prompt (`RequestKind::NftGateAction`, `grants_account_access: false`), and submits `GateMessage::VerifyAndGate` using an internal public fee payer without disclosing any wallet address to the requesting dApp.
   - `NftTransferScope::{SingleAsset, CollectionWide}` surfaces single-asset vs collection-wide authority scopes in approval prompts alongside full program verification status (`VerificationStatus`).
-  - C-ABI session capability & dApp exports: `e_wallet_grant_session_capability`, `e_wallet_revoke_session_grant`, `e_wallet_dapp_list_nfts`, `e_wallet_dapp_list_nft_collections`, and `e_wallet_dapp_request_membership_proof`.
+  - `RequestStatusDto` surfaces optional `block_id` on confirmed requests.
+  - C-ABI session capability & dApp exports: `e_wallet_grant_session_capability`, `e_wallet_revoke_session_grant`, `e_wallet_dapp_list_nfts`, `e_wallet_dapp_list_nft_collections`, `e_wallet_dapp_request_membership_proof`, `e_wallet_get_nft_gate_state`, and `e_wallet_dapp_submit_nft_gate_proof`.
+  - Adoption auditing: `evidence-tool --mode nft-gate` scans Borsh `GateVerifiedEvent` records matching `NFT_GATE_SUBMISSION_ID` (default `c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01`), counts distinct `(context_id, context_nullifier)` pairs, and checks monthly dispersion.
 
 ## Off-Chain Verifier Parameters & State Snapshot Requirements
 

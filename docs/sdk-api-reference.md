@@ -300,6 +300,12 @@ Provides capability-gated NFT inventory enumeration and approval-gated zero-know
 - **`dapp_request_membership_proof(session_id, collection_id, context, validity_blocks, options_json_opt)`:**
   Requires session-scoped `GrantKind::NftMembershipProof`. Immediately queues an approval-gated `RequestKind::NftMembershipProof` returning `{"ok": true, "request_id": "...", "status": "pending_approval"}`. Once approved via the host modal, `get_request_status` resolves with `status: "proof_ready"` (`RequestStatus::ProofReady`) and the serialized `proof_json` bundle without exposing owner account IDs or token IDs.
   - **FFI Signature:** `e_wallet_dapp_request_membership_proof(engine: *mut FfiSdkEngine, session_id: *const c_char, collection_id: *const c_char, context: *const c_char, validity_blocks: u64, options_json_opt: *const c_char) -> *mut c_char`
+- **`dapp_get_nft_gate_state(gate_account_id, gate_program_id_opt)`:**
+  Reads an initialized on-chain `nft-gate-verifier` actor state (`collection_id`, `nft_program_id`, `anchor_block_id`, `ring_size`, `member_keys_hex`, `set_root_hex`, `verified_action_count`, `used_nullifier_count`, `revoked_epoch_tag_count`) without requiring account access or wallet unlock.
+  - **FFI Signature:** `e_wallet_get_nft_gate_state(engine: *mut FfiSdkEngine, gate_account_id: *const c_char, gate_program_id_opt: *const c_char) -> *mut c_char`
+- **`dapp_submit_nft_gate_proof(session_id, gate_account_id, gate_program_id_opt, expected_context, submission_id, proof_payload)`:**
+  Requires only session-scoped `GrantKind::NftMembershipProof` (`ProofOnly`). Runs deterministic pre-flight verification against live on-chain `GateState` before creating an approval-gated `RequestKind::NftGateAction` (`grants_account_access: false`). On approval, broadcasts `GateMessage::VerifyAndGate` using an internal public fee payer without disclosing any wallet account address to the requesting dApp; `get_request_status` returns `tx_hash` and optional `block_id` once confirmed.
+  - **FFI Signature:** `e_wallet_dapp_submit_nft_gate_proof(engine: *mut FfiSdkEngine, session_id: *const c_char, gate_account_id: *const c_char, gate_program_id_opt: *const c_char, expected_context: *const c_char, submission_id: *const c_char, proof_payload: *const c_char) -> *mut c_char`
 
 ### 3.9 `resolve_name`
 Resolves a human-readable `.lez` domain name using the clean-room Logos Name Service (LNS) client against live on-chain registry state.
