@@ -31,10 +31,11 @@ use crate::media::{
 use crate::nft::{
     DEFAULT_PROOF_VALIDITY_BLOCKS, DefinitionLookup, GeneratedMembershipProof,
     MembershipProofRequest, MembershipPublicKeyView, MembershipVerificationOutcome,
-    NftCollectionView, NftItemView, PendingNftCreditView, VerifyMembershipProofRequest,
-    build_nft_item_from_states, decode_nft_state, default_nft_program_id,
-    discover_pending_nft_credits, execute_nft_initialize_holding, execute_nft_transfer,
-    group_nfts_by_collection, validate_transferable_holding,
+    NftCollectionView, NftGateStateView, NftItemView, PendingNftCreditView,
+    SubmitNftGateProofRequest, VerifyMembershipProofRequest, build_nft_item_from_states,
+    decode_nft_state, default_nft_program_id, discover_pending_nft_credits,
+    execute_nft_initialize_holding, execute_nft_transfer, group_nfts_by_collection,
+    validate_transferable_holding,
 };
 use crate::queue::TxQueue;
 use crate::request::{
@@ -296,6 +297,24 @@ pub trait DAppApi {
         &self,
         session_id: &SessionId,
         req: MembershipProofRequest,
+    ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
+
+    /// Inspect an initialized on-chain `nft-gate-verifier` state without requiring account grants.
+    fn dapp_get_nft_gate_state(
+        &self,
+        gate_account_id: AccountId,
+        gate_program_id: Option<AccountId>,
+    ) -> impl std::future::Future<Output = SdkResult<NftGateStateView>> + Send;
+
+    /// Submit a verified private membership proof to an on-chain gate program (`ProofOnly`).
+    ///
+    /// Requires only `GrantKind::NftMembershipProof`. Runs deterministic pre-flight verification
+    /// against live on-chain `GateState` before creating an explicit approval prompt, then pays
+    /// the network fee internally without exposing any wallet account address to the dApp.
+    fn dapp_submit_nft_gate_proof(
+        &self,
+        session_id: &SessionId,
+        req: SubmitNftGateProofRequest,
     ) -> impl std::future::Future<Output = SdkResult<RequestId>> + Send;
 
     fn list_token_holdings(

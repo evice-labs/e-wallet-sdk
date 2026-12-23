@@ -142,6 +142,95 @@ pub struct MembershipVerificationOutcome {
     pub hides: String,
 }
 
+/// Public summary of an on-chain `nft-gate-verifier` actor account state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NftGateStateView {
+    pub gate_program_id: AccountId,
+    pub gate_account_id: AccountId,
+    pub initialized: bool,
+    pub nft_program_id: AccountId,
+    pub collection_id: AccountId,
+    pub anchor_block_id: u64,
+    pub ring_size: usize,
+    pub member_keys_hex: Vec<String>,
+    pub set_root_hex: String,
+    pub verified_action_count: u64,
+    pub used_nullifier_count: usize,
+    pub revoked_epoch_tag_count: usize,
+}
+
+/// Parameters for submitting a private membership proof to an on-chain gate program.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubmitNftGateProofRequest {
+    pub gate_account_id: AccountId,
+    #[serde(default)]
+    pub gate_program_id: Option<AccountId>,
+    pub expected_context: String,
+    pub submission_id: String,
+    pub proof_payload: String,
+}
+
+/// Parses a submission/attribution ID into 32 bytes (64-char hex or SHA-256 of UTF-8 label).
+pub fn parse_submission_id_bytes(raw: &str) -> SdkResult<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(SdkError::InvalidArgument(
+            "submission_id cannot be empty".into(),
+        ));
+    }
+    let clean_hex = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    if clean_hex.len() == 64 && clean_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return decode_hex_32(clean_hex, "submission_id");
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(trimmed.as_bytes());
+    Ok(hasher.finalize().into())
+}
+
+/// Serializes `nft_gate_verifier::GateMessage::VerifyAndGate` calldata via Borsh.
+pub fn encode_verify_and_gate_calldata(
+    expected_context_id: [u8; 32],
+    current_block_hint: u64,
+    submission_id: [u8; 32],
+    proof: MembershipProof,
+) -> SdkResult<Vec<u8>> {
+    let msg = nft_gate_verifier::GateMessage::VerifyAndGate {
+        expected_context_id,
+        current_block_hint,
+        submission_id,
+        proof: Box::new(proof),
+    };
+    borsh::to_vec(&msg).map_err(|e| SdkError::Serialization(e.to_string()))
+}
+
+/// Projects an on-chain [`GateState`] into a JSON-friendly [`NftGateStateView`].
+#[must_use]
+pub fn gate_state_to_view(
+    gate_program_id: AccountId,
+    gate_account_id: AccountId,
+    state: &GateState,
+) -> NftGateStateView {
+    NftGateStateView {
+        gate_program_id,
+        gate_account_id,
+        initialized: state.initialized,
+        nft_program_id: AccountId::new(state.nft_program_id),
+        collection_id: AccountId::new(state.collection_id),
+        anchor_block_id: state.anchor_block_id,
+        ring_size: state.member_keys.len(),
+        member_keys_hex: state.member_keys.iter().map(hex::encode).collect(),
+        set_root_hex: hex::encode(state.set_root),
+        verified_action_count: state.verified_action_count,
+        used_nullifier_count: state.used_context_nullifiers.len(),
+        revoked_epoch_tag_count: state.revoked_epoch_tags.len(),
+    }
+}
+
 /// Parsed metadata extracted when `proof_payload` is a [`GeneratedMembershipProof`] JSON bundle.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedBundleMeta {
@@ -1780,6 +1869,288 @@ mod tests {
                 .await
                 .unwrap_err(),
             SdkError::InsufficientGrant
+        ));
+    }
+
+    #[tokio::test]
+    async fn dapp_submit_nft_gate_proof_enforces_proof_only_preflight_and_isolation() {
+        use crate::api::DAppApi;
+        use crate::approval::ApprovalDecision;
+        use crate::request::{RequestKind, RequestStatus};
+        use crate::session::GrantKind;
+
+        let nft_prog = crate::nft::default_nft_program_id();
+        let gate_prog = AccountId::new([0x51; 32]);
+        let gate_acc = AccountId::new([0x52; 32]);
+        let collection_id = AccountId::new([0x63; 32]);
+        let context_label = "evice-nft-gate:test-room:v1";
+        let context_id = derive_context_id_from_label(context_label);
+        let submission_id_raw = "c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01";
+
+        let chain = Arc::new(StdMutex::new(MockChainState {
+            last_block: 100,
+            accounts: std::collections::HashMap::new(),
+            actor_views: std::collections::HashMap::new(),
+        }));
+        let rpc_url = spawn_mock_sequencer(chain.clone());
+
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let captured = Arc::new(StdMutex::new(Vec::new()));
+        let engine = setup_engine_with_rpc_and_approval(
+            tmp_dir.path(),
+            &rpc_url,
+            Arc::new(ConfigurableApproval {
+                decision: ApprovalDecision::Reject,
+                captured: captured.clone(),
+            }),
+        );
+        engine.create_wallet("gate-submit-pass-123").await.unwrap();
+        let holder_pub = engine
+            .create_account_public(Some("Gate Holder".into()))
+            .await
+            .unwrap();
+
+        {
+            let mut st = chain.lock().unwrap();
+            let mut def_acc = Account::default();
+            def_acc.data.actor_states.insert(
+                nft_prog,
+                NftState::Definition(NftDefinition {
+                    name: "Gate Test Collection".into(),
+                    printable_supply: 10,
+                    metadata: NftMetadata {
+                        standard: MetadataStandard::Simple,
+                        uri: "logos://bafygatetest".into(),
+                        creators: "Evice Labs".into(),
+                    },
+                })
+                .encode()
+                .into(),
+            );
+            st.accounts.insert(collection_id, def_acc);
+
+            let mut holder_acc = Account::default();
+            holder_acc.data.actor_states.insert(
+                nft_prog,
+                NftState::Copy(NftCopy {
+                    definition_id: collection_id,
+                    owned: true,
+                })
+                .encode()
+                .into(),
+            );
+            st.accounts.insert(holder_pub, holder_acc);
+        }
+
+        let member_key = engine
+            .derive_nft_membership_public_key(collection_id, Some(nft_prog))
+            .await
+            .unwrap();
+        let member_bytes = decode_hex_32(&member_key.member_public_key_hex, "member_key").unwrap();
+        let init_resp = handle_message_checked(&ReceiveInput {
+            receiver: Actor::new(gate_acc, gate_prog),
+            from: None,
+            grants: BTreeSet::from([Actor::new(gate_acc, gate_prog)]),
+            pre_state: Default::default(),
+            message: borsh::to_vec(&GateMessage::InitializeGate {
+                nft_program_id: *nft_prog.value(),
+                collection_id: *collection_id.value(),
+                anchor_block_id: 100,
+                initial_members: vec![member_bytes],
+            })
+            .unwrap(),
+        })
+        .expect("init gate state");
+        let gate_state_bytes = init_resp.post_state.unwrap();
+        {
+            let mut st = chain.lock().unwrap();
+            let mut acc = Account::default();
+            acc.data
+                .actor_states
+                .insert(gate_prog, gate_state_bytes.clone());
+            st.actor_views.insert((gate_acc, gate_prog), acc);
+        }
+
+        // 1. Inspect gate state without requiring any session grants.
+        let view = engine
+            .dapp_get_nft_gate_state(gate_acc, Some(gate_prog))
+            .await
+            .unwrap();
+        assert!(view.initialized);
+        assert_eq!(view.collection_id, collection_id);
+        assert_eq!(view.ring_size, 1);
+        assert_eq!(view.verified_action_count, 0);
+
+        // Generate valid proof anchored to the initialized gate.
+        let proof_bundle = engine
+            .generate_collection_membership_proof(MembershipProofRequest {
+                collection_id,
+                context: context_label.into(),
+                nft_program_id: Some(nft_prog),
+                validity_blocks: Some(250),
+                gate_account_id: Some(gate_acc),
+                gate_program_id: Some(gate_prog),
+                ring_keys_hex: Vec::new(),
+                anchor_block_id: None,
+            })
+            .await
+            .unwrap();
+        let proof_json = serde_json::to_string(&proof_bundle).unwrap();
+
+        // 2. Session WITHOUT NftMembershipProof is rejected.
+        let sid_no_grant = engine.connect("no-grant-gate".into(), 1).await.unwrap();
+        assert!(matches!(
+            engine
+                .dapp_submit_nft_gate_proof(
+                    &sid_no_grant,
+                    SubmitNftGateProofRequest {
+                        gate_account_id: gate_acc,
+                        gate_program_id: Some(gate_prog),
+                        expected_context: context_label.into(),
+                        submission_id: submission_id_raw.into(),
+                        proof_payload: proof_json.clone(),
+                    },
+                )
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+
+        // 3. ProofOnly session passes capability check and runs deterministic pre-flight validation.
+        let sid_proof = engine.connect("e-nft-gate-test".into(), 1).await.unwrap();
+        engine
+            .grant_session_capability(&sid_proof, None, GrantKind::NftMembershipProof)
+            .await
+            .unwrap();
+
+        // Malformed payload -> MALFORMED_PROOF
+        let bad_malformed = engine
+            .dapp_submit_nft_gate_proof(
+                &sid_proof,
+                SubmitNftGateProofRequest {
+                    gate_account_id: gate_acc,
+                    gate_program_id: Some(gate_prog),
+                    expected_context: context_label.into(),
+                    submission_id: submission_id_raw.into(),
+                    proof_payload: "not-valid-proof".into(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            bad_malformed,
+            SdkError::ProofError { ref code, .. } if code == "MALFORMED_PROOF"
+        ));
+
+        // Wrong context -> CONTEXT_MISMATCH
+        let bad_ctx = engine
+            .dapp_submit_nft_gate_proof(
+                &sid_proof,
+                SubmitNftGateProofRequest {
+                    gate_account_id: gate_acc,
+                    gate_program_id: Some(gate_prog),
+                    expected_context: "other-gating-context".into(),
+                    submission_id: submission_id_raw.into(),
+                    proof_payload: proof_json.clone(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            bad_ctx,
+            SdkError::ProofError { ref code, .. } if code == "CONTEXT_MISMATCH"
+        ));
+
+        // Valid proof -> creates NftGateAction approval prompt with grants_account_access=false.
+        let req_id = engine
+            .dapp_submit_nft_gate_proof(
+                &sid_proof,
+                SubmitNftGateProofRequest {
+                    gate_account_id: gate_acc,
+                    gate_program_id: Some(gate_prog),
+                    expected_context: context_label.into(),
+                    submission_id: submission_id_raw.into(),
+                    proof_payload: proof_json.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert_eq!(
+            engine.get_request_status(&req_id).await.unwrap(),
+            RequestStatus::Rejected
+        );
+        {
+            let prompts = captured.lock().unwrap();
+            assert_eq!(prompts.len(), 1);
+            assert!(!prompts[0].grants_account_access);
+            assert!(!prompts[0].discloses.is_empty());
+            assert!(!prompts[0].does_not_disclose.is_empty());
+            match &prompts[0].request.kind {
+                RequestKind::NftGateAction {
+                    gate_program_id,
+                    gate_account_id,
+                    collection_id: cid,
+                    submission_id_hex,
+                    context_nullifier_hex,
+                    ..
+                } => {
+                    assert_eq!(*gate_program_id, gate_prog);
+                    assert_eq!(*gate_account_id, gate_acc);
+                    assert_eq!(*cid, collection_id);
+                    assert_eq!(
+                        *submission_id_hex,
+                        hex::encode(parse_submission_id_bytes(submission_id_raw).unwrap())
+                    );
+                    assert_eq!(*context_nullifier_hex, proof_bundle.context_nullifier_hex);
+                }
+                other => panic!("expected RequestKind::NftGateAction, got {:?}", other),
+            }
+        }
+
+        // ProofOnly isolation remains intact: account listing and contract calls stay blocked.
+        assert!(matches!(
+            engine.list_accounts(&sid_proof).await.unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+        assert!(matches!(
+            engine
+                .propose_contract_call(&sid_proof, gate_prog, holder_pub, vec![], vec![], None)
+                .await
+                .unwrap_err(),
+            SdkError::InsufficientGrant
+        ));
+
+        // 4. Mark nullifier as used on-chain -> pre-flight rejects with REPLAY_DETECTED.
+        let mut replayed_state: GateState = borsh::from_slice(&gate_state_bytes).unwrap();
+        let nul_bytes = decode_hex_32(&proof_bundle.context_nullifier_hex, "nullifier").unwrap();
+        replayed_state
+            .used_context_nullifiers
+            .push((context_id, nul_bytes));
+        {
+            let mut st = chain.lock().unwrap();
+            let mut acc = Account::default();
+            acc.data
+                .actor_states
+                .insert(gate_prog, borsh::to_vec(&replayed_state).unwrap().into());
+            st.actor_views.insert((gate_acc, gate_prog), acc);
+        }
+        let replay_err = engine
+            .dapp_submit_nft_gate_proof(
+                &sid_proof,
+                SubmitNftGateProofRequest {
+                    gate_account_id: gate_acc,
+                    gate_program_id: Some(gate_prog),
+                    expected_context: context_label.into(),
+                    submission_id: submission_id_raw.into(),
+                    proof_payload: proof_json,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            replay_err,
+            SdkError::ProofError { ref code, .. } if code == "REPLAY_DETECTED"
         ));
     }
 }

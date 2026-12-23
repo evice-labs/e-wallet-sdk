@@ -1646,6 +1646,248 @@ impl DAppApi for SdkEngine {
         Ok(request_id)
     }
 
+    async fn dapp_get_nft_gate_state(
+        &self,
+        gate_account_id: AccountId,
+        gate_program_id: Option<AccountId>,
+    ) -> SdkResult<NftGateStateView> {
+        let gate_prog = super::owner::resolve_gate_program_id(gate_program_id)?;
+        let gate_state =
+            crate::nft::proof::fetch_onchain_gate_state(&self.client, gate_account_id, gate_prog)
+                .await?;
+        Ok(crate::nft::proof::gate_state_to_view(
+            gate_prog,
+            gate_account_id,
+            &gate_state,
+        ))
+    }
+
+    async fn dapp_submit_nft_gate_proof(
+        &self,
+        session_id: &SessionId,
+        req: SubmitNftGateProofRequest,
+    ) -> SdkResult<RequestId> {
+        let session = self.require_proof_grant(session_id).await?;
+        let (expected_context_id, _) = crate::nft::proof::parse_context_id(&req.expected_context)?;
+        let submission_id_bytes = crate::nft::proof::parse_submission_id_bytes(&req.submission_id)?;
+        let (proof, _) =
+            crate::nft::proof::parse_proof_payload(&req.proof_payload).map_err(|err| {
+                SdkError::ProofError {
+                    code: err.code().into(),
+                    message: crate::nft::proof::describe_verify_error(err).into(),
+                }
+            })?;
+
+        let gate_program_id = super::owner::resolve_gate_program_id(req.gate_program_id)?;
+        let gate_state = crate::nft::proof::fetch_onchain_gate_state(
+            &self.client,
+            req.gate_account_id,
+            gate_program_id,
+        )
+        .await?;
+        let current_block_hint =
+            self.client
+                .get_last_block_id()
+                .await
+                .map_err(|e| SdkError::ProofError {
+                    code: nft_membership_verifier::VerifyError::AnchorUnavailable
+                        .code()
+                        .into(),
+                    message: format!("Failed querying current block from sequencer: {:?}", e),
+                })?;
+
+        let verify_req = nft_membership_verifier::VerificationRequest {
+            expected_nft_program_id: gate_state.nft_program_id,
+            expected_collection_id: gate_state.collection_id,
+            expected_context_id,
+        };
+        let verify_snap = nft_membership_verifier::VerificationSnapshot {
+            anchor_block_id: gate_state.anchor_block_id,
+            current_block: current_block_hint,
+            ring_keys: &gate_state.member_keys,
+            expected_set_root: gate_state.set_root,
+            used_context_nullifiers: &gate_state.used_context_nullifiers,
+            revoked_epoch_tags: &gate_state.revoked_epoch_tags,
+        };
+        let verified =
+            nft_membership_verifier::verify_membership_proof(&proof, &verify_req, &verify_snap)
+                .map_err(|err| SdkError::ProofError {
+                    code: err.code().into(),
+                    message: crate::nft::proof::describe_verify_error(err).into(),
+                })?;
+
+        let calldata = crate::nft::proof::encode_verify_and_gate_calldata(
+            expected_context_id,
+            current_block_hint,
+            submission_id_bytes,
+            proof,
+        )?;
+        let collection_id = AccountId::new(gate_state.collection_id);
+        let verification = self.verifier.verify(&gate_program_id).await;
+        let (ver_status, ver_badge, ver_source) = ApprovalPrompt::verification_parts(&verification);
+
+        let request = PendingRequest::new(
+            session_id.clone(),
+            RequestKind::NftGateAction {
+                gate_program_id,
+                gate_account_id: req.gate_account_id,
+                collection_id,
+                context: req.expected_context.clone(),
+                submission_id_hex: hex::encode(submission_id_bytes),
+                context_nullifier_hex: hex::encode(verified.context_nullifier),
+            },
+        );
+        let request_id = request.id.clone();
+        let summary = ApprovalPrompt::auto_summary(&request);
+
+        let prompt = ApprovalPrompt {
+            request: request.clone(),
+            summary,
+            dapp_identity: session.caller_identity.clone(),
+            effects: Some(format!(
+                "Verify ZK proof on gate {} for collection {} (context '{}', block {})",
+                req.gate_account_id, collection_id, req.expected_context, current_block_hint
+            )),
+            verification_status: Some(ver_status),
+            verification_badge: Some(ver_badge),
+            verification_source: ver_source,
+            discloses: vec![
+                format!(
+                    "Submits zero-knowledge membership proof for collection {} to gate program {}",
+                    collection_id, gate_program_id
+                ),
+                format!(
+                    "Emits anonymous GateVerified event with attribution ID {} and context nullifier",
+                    hex::encode(submission_id_bytes)
+                ),
+                "Uses an internal wallet public account solely to pay LEZ network gas without disclosing it to the dApp"
+                    .to_string(),
+            ],
+            does_not_disclose: vec![
+                "Does NOT reveal wallet addresses or public keys to the requesting dApp"
+                    .to_string(),
+                "Does NOT reveal account balances or NFT inventory".to_string(),
+                "Does NOT reveal which specific token or holding proves membership".to_string(),
+                "Approving does NOT grant account access to this dApp".to_string(),
+            ],
+            grants_account_access: false,
+            warnings: vec![],
+        };
+
+        self.requests.insert(request).await;
+        self.tx_queue
+            .enqueue(crate::queue::QueueEntry {
+                request_id: request_id.clone(),
+                priority: 0,
+            })
+            .await;
+
+        let handler = self.approval_handler.clone();
+        let requests = self.requests.clone();
+        let wallet = self.wallet.clone();
+        let submitted_tx_nonces = self.submitted_tx_nonces.clone();
+        let gate_account_id = req.gate_account_id;
+        let rid = request_id.clone();
+        let timeout = self.config.approval_timeout;
+
+        tokio::spawn(async move {
+            let decision = handler.request_approval(prompt, timeout).await;
+            match decision {
+                ApprovalDecision::Approve => {
+                    requests.set_status(&rid, RequestStatus::Approved).await;
+                    let mut guard = wallet.lock().await;
+                    let Some(w) = guard.as_mut() else {
+                        requests
+                            .set_status(
+                                &rid,
+                                RequestStatus::Failed {
+                                    reason: "Wallet is locked".into(),
+                                },
+                            )
+                            .await;
+                        return;
+                    };
+
+                    let pub_ids: Vec<AccountId> = w
+                        .storage()
+                        .key_chain()
+                        .public_account_ids()
+                        .map(|(id, _)| id)
+                        .collect();
+                    if pub_ids.is_empty() {
+                        requests
+                            .set_status(
+                                &rid,
+                                RequestStatus::Failed {
+                                    reason: "No public account available in wallet to pay LEZ network fee for on-chain gate verification. Create and fund a public account or use off-chain verification.".into(),
+                                },
+                            )
+                            .await;
+                        return;
+                    }
+
+                    let mut payer_id = pub_ids[0];
+                    let mut best_balance: u128 = 0;
+                    for candidate in &pub_ids {
+                        let bal = w.get_account_balance(*candidate).await.unwrap_or(0);
+                        if bal > best_balance {
+                            best_balance = bal;
+                            payer_id = *candidate;
+                        }
+                    }
+
+                    let pre_nonce = w
+                        .get_accounts_nonces(&[payer_id])
+                        .await
+                        .ok()
+                        .and_then(|v| v.into_iter().next());
+
+                    let mentions = vec![
+                        wallet::AccountIdentity::PublicNoSign(gate_account_id)
+                            .select_program_actor_state(gate_program_id),
+                    ];
+                    match w
+                        .send_pub_tx_paid_by(mentions, 0, calldata, Some(payer_id))
+                        .await
+                    {
+                        Ok(tx_hash) => {
+                            if let Some(tx_nonce) = pre_nonce {
+                                submitted_tx_nonces
+                                    .insert(hex::encode(tx_hash), (payer_id, tx_nonce));
+                            }
+                            if let Err(e) = finish_and_sync_transaction(w, tx_hash).await {
+                                log::warn!(
+                                    "finish_and_sync_transaction warning for gate tx {}: {:?}",
+                                    tx_hash,
+                                    e
+                                );
+                                sync_if_within_gap(w).await;
+                            }
+                            requests
+                                .set_status(&rid, RequestStatus::Submitted { tx_hash })
+                                .await;
+                        }
+                        Err(e) => {
+                            requests
+                                .set_status(
+                                    &rid,
+                                    RequestStatus::Failed {
+                                        reason: format!("{:?}", e),
+                                    },
+                                )
+                                .await;
+                        }
+                    }
+                }
+                ApprovalDecision::Reject => {
+                    requests.set_status(&rid, RequestStatus::Rejected).await;
+                }
+            }
+        });
+
+        Ok(request_id)
+    }
+
     async fn list_token_holdings(
         &self,
         session_id: &SessionId,

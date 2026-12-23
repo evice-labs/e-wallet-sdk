@@ -118,6 +118,14 @@ pub enum RequestKind {
         gate_account_id: Option<AccountId>,
         gate_program_id: Option<AccountId>,
     },
+    NftGateAction {
+        gate_program_id: AccountId,
+        gate_account_id: AccountId,
+        collection_id: AccountId,
+        context: String,
+        submission_id_hex: String,
+        context_nullifier_hex: String,
+    },
     GenericCall {
         mentions: Vec<AccountId>,
         calldata: Vec<u8>,
