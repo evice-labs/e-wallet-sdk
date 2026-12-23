@@ -1215,6 +1215,33 @@ mod tests {
         });
         assert_eq!(proof_req_after["ok"], false);
 
+        // Gate inspection validation and ProofOnly check for gate proof submission.
+        let bad_gate_state = read_and_free_json(unsafe {
+            e_wallet_get_nft_gate_state(
+                engine,
+                CString::new("not-an-account-id").unwrap().as_ptr(),
+                std::ptr::null(),
+            )
+        });
+        assert_eq!(bad_gate_state["ok"], false);
+
+        let c_gate = CString::new(AccountId::new([0x55; 32]).to_string()).unwrap();
+        let c_gate_prog = CString::new(AccountId::new([0x56; 32]).to_string()).unwrap();
+        let c_sub = CString::new("c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01").unwrap();
+        let c_payload = CString::new("malformed").unwrap();
+        let denied_gate_submit = read_and_free_json(unsafe {
+            e_wallet_dapp_submit_nft_gate_proof(
+                engine,
+                c_sid.as_ptr(),
+                c_gate.as_ptr(),
+                c_gate_prog.as_ptr(),
+                c_ctx.as_ptr(),
+                c_sub.as_ptr(),
+                c_payload.as_ptr(),
+            )
+        });
+        assert_eq!(denied_gate_submit["ok"], false);
+
         unsafe { e_wallet_engine_free(engine) };
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
