@@ -1,7 +1,7 @@
 use crate::*;
 use sdk_engine::{
     GeneratedMembershipProof, MembershipProofRequest, NftCollectionView, NftItemView,
-    PendingNftCreditView, SdkError, VerifyMembershipProofRequest,
+    PendingNftCreditView, SdkError, SubmitNftGateProofRequest, VerifyMembershipProofRequest,
 };
 
 #[derive(Serialize)]
@@ -777,6 +777,115 @@ pub unsafe extern "C" fn e_wallet_dapp_request_membership_proof(
         match ffi
             .runtime
             .block_on(ffi.engine.dapp_request_membership_proof(&sid, req))
+        {
+            Ok(req_id) => {
+                let json = serde_json::json!({
+                    "ok": true,
+                    "request_id": req_id.0,
+                    "status": "pending_approval"
+                });
+                to_c_string(&json.to_string())
+            }
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+/// Inspect an initialized on-chain `nft-gate-verifier` state without requiring account access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_get_nft_gate_state(
+    engine: *mut FfiSdkEngine,
+    gate_account_id: *const c_char,
+    gate_program_id_opt: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let gate_str = match unsafe { parse_c_str(gate_account_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let gate_id = match parse_account_id_str(gate_str) {
+            Ok(id) => id,
+            Err(e) => return error_json(&format!("Invalid gate_account_id: {}", e)),
+        };
+        let gate_prog_opt = match parse_optional_account_id(gate_program_id_opt) {
+            Ok(opt) => opt,
+            Err(e) => return error_json(&e),
+        };
+
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.dapp_get_nft_gate_state(gate_id, gate_prog_opt))
+        {
+            Ok(state) => ok_json(&state),
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+/// Submit a private membership proof to an on-chain gate program (`ProofOnly`).
+///
+/// Requires ONLY `GrantKind::NftMembershipProof`. Does not require or expose wallet accounts
+/// to the requesting dApp.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_dapp_submit_nft_gate_proof(
+    engine: *mut FfiSdkEngine,
+    session_id: *const c_char,
+    gate_account_id: *const c_char,
+    gate_program_id_opt: *const c_char,
+    expected_context: *const c_char,
+    submission_id: *const c_char,
+    proof_payload: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let sess_str = match unsafe { parse_c_str(session_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let gate_str = match unsafe { parse_c_str(gate_account_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let gate_id = match parse_account_id_str(gate_str) {
+            Ok(id) => id,
+            Err(e) => return error_json(&format!("Invalid gate_account_id: {}", e)),
+        };
+        let gate_prog_opt = match parse_optional_account_id(gate_program_id_opt) {
+            Ok(opt) => opt,
+            Err(e) => return error_json(&e),
+        };
+        let ctx_str = match unsafe { parse_c_str(expected_context) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let sub_str = match unsafe { parse_c_str(submission_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let payload_str = match unsafe { parse_c_str(proof_payload) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+
+        let req = SubmitNftGateProofRequest {
+            gate_account_id: gate_id,
+            gate_program_id: gate_prog_opt,
+            expected_context: ctx_str.to_string(),
+            submission_id: sub_str.to_string(),
+            proof_payload: payload_str.to_string(),
+        };
+
+        let sid = SessionId(sess_str.to_string());
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.dapp_submit_nft_gate_proof(&sid, req))
         {
             Ok(req_id) => {
                 let json = serde_json::json!({

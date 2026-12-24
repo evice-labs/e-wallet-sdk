@@ -32,7 +32,7 @@ The workspace is structured into specialized, decoupled crates under `crates/`:
 ```
 e-wallet-sdk/
 ├── Cargo.toml                  # Workspace manifest and pinned dependencies
-├── SUBMISSION_ID               # Unique submission identifier for on-chain testimonials
+├── submissions.json            # Unified submission/attribution IDs (`wallet`, `nft`, `blockchain`)
 ├── Dockerfile                  # Multi-stage container build for standalone LEZ sequencer
 ├── docker-compose.yml          # Container orchestration runner for local dev-env
 ├── Justfile                    # Declarative task runner (just dev-start, dev-health, dev-fund)
@@ -41,10 +41,10 @@ e-wallet-sdk/
 │   ├── sdk-engine/                 # Core wallet engine (pure Rust, no Qt)
 │   ├── sdk-ffi/                    # C-ABI FFI layer for Basecamp module binding
 │   ├── cli/                        # Command-line interface (`evice-wallet`)
-│   ├── evidence-tool/              # Adoption verification tool for on-chain testimonials
+│   ├── evidence-tool/              # Adoption verification tool for testimonials & NFT token-gating
 │   └── nft-membership/             # Private NFT collection membership proof crates
 │       ├── verifier/               # Pure `#![no_std]` GK-MultiTag collection proof verifier
-│       └── prover/                 # Client prover and RISC0 zkVM cycle benchmark runner (`membership_bench`)
+│       └── prover/                 # Client prover, RISC0 zkVM bench (`membership_bench`) & `examples/offchain_verify.rs`
 ├── programs/
 │   ├── testimonial-program/        # On-chain testimonial smart contract (RISC-V zkVM guest)
 │   └── nft-gate-verifier/          # On-chain NFT collection membership verifier actor & guest
@@ -74,7 +74,7 @@ e-wallet-sdk/
   - `GrantKind::Propose`: Permission to submit transaction proposals for user approval.
   - `GrantKind::NftRead`: Permission to enumerate owned NFTs and collections without granting fungible or transaction authority.
   - `GrantKind::NftProposeTransfer`: Permission to propose NFT transfers and holding initialization for user approval.
-  - `GrantKind::NftMembershipProof`: Session-scoped capability (`ProofOnly` mode) permitting `dapp_request_membership_proof` with zero access to accounts, balances, token holdings, or transactions.
+  - `GrantKind::NftMembershipProof`: Session-scoped capability (`ProofOnly` mode) permitting `dapp_request_membership_proof` and `dapp_submit_nft_gate_proof` with zero access to accounts, balances, token holdings, or arbitrary transactions (alongside read-only `dapp_get_nft_gate_state`).
   - `GrantKind::IdentityRead`: Permission to read public identity commitments and derive scoped nullifiers.
   - `GrantKind::IdentityPropose`: Permission to sign cryptographic attestations and construct threshold registration payloads.
 - Individual grants and session-scoped capabilities can be revoked selectively via `OwnerApi::revoke_session_grant` without dropping unrelated grants, and sessions include automatic timestamped expiration (`DEFAULT_SESSION_DURATION`).
@@ -162,10 +162,10 @@ e-wallet-sdk/
 
 #### 12. On-Chain Smart Contract, Program Deployment & Dispatcher (`programs/`, `tools/`, `deployments.json`)
 
-- **zkVM Testimonial Smart Contract (`programs/testimonial-program`):** Embeds `SUBMISSION_ID` into submitter PDA records with strict invariant checks ($\le 280$ byte text, $\le 64$ byte moniker, submitter deduplication per submission ID).
-- **On-Chain Dispatcher Tool (`tools/dispatcher`, `lez-dispatcher`):** CLI tool for chunked program bytecode deployment via `ProgramLoader`, sending on-chain testimonial transactions, checking registry status, and dispatching raw instructions.
+- **zkVM Testimonial Smart Contract (`programs/testimonial-program`):** Embeds the `wallet` entry from `submissions.json` into submitter PDA records with strict invariant checks ($\le 280$ byte text, $\le 64$ byte moniker, submitter deduplication per submission ID).
+- **On-Chain Dispatcher Tool (`tools/dispatcher`, `lez-dispatcher`):** CLI tool for chunked program bytecode deployment via `ProgramLoader`, sending on-chain testimonial transactions, initializing/updating/inspecting NFT gate actors (`init-nft-gate`, `register-gate-members`, `inspect-nft-gate`), checking registry status, and dispatching raw instructions.
 - **Unified Deployment Registry (`deployments.json`):** Tracks deployed program header accounts across `standalone` (local) and `testnet` (public) environments, dynamically linked with `TestimonialDecoder`.
-- **Adoption Evidence Auditing (`crates/evidence-tool`):** Audits on-chain testimonial records against verification criteria (150 distinct submitters across required intervals).
+- **Adoption Evidence Auditing (`crates/evidence-tool`):** Supports `--mode testimonial` (default, `submissions.json` → `wallet`) and `--mode nft-gate` (`submissions.json` → `nft`, Borsh `GateVerifiedEvent` scanning, distinct nullifiers, and monthly dispersion).
 
 #### 13. Native 4-Way Transfers & Smart Contract Dispatch (`api/`, `sdk-ffi`)
 
@@ -197,7 +197,7 @@ e-wallet-sdk/
 
 #### 17. Native NFT Wallet & Private Membership Proofs (`nft/`, `nft-membership/`, `nft-gate-verifier`)
 
-- **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 12 C-ABI FFI functions (`e_wallet_*nft*`), and `evice-wallet nft {list, collections, inspect, init-holding, transfer, claim-pending, register-program, member-key, prove, verify}` CLI subcommands. See [docs/nft-wallet/README.md](docs/nft-wallet/README.md).
+- **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 14 NFT/proof C-ABI FFI functions (`e_wallet_*nft*`, including `e_wallet_get_nft_gate_state` and `e_wallet_dapp_submit_nft_gate_proof` — 78 total `e_wallet_*` exports), the worked Rust example `crates/nft-membership/prover/examples/offchain_verify.rs`, and `evice-wallet nft {list, collections, inspect, init-holding, transfer, claim-pending, register-program, member-key, prove, verify}` CLI subcommands. See [docs/nft-wallet/README.md](docs/nft-wallet/README.md).
 - **Zero-Trusted-Setup Private Membership Proofs (`nft-membership/verifier`, `nft-membership/prover`, `sdk-engine/src/nft/proof.rs`, `programs/nft-gate-verifier`):** `GK-MultiTag` over Ristretto255 with hardware RISC0 SHA-256 precompile dispatch, single batched MSM verification (`7,243,349` cycles / `72.43%` of `MAX_GAS_EXEC` at `MAX_RING_SIZE = 16`, `3.035 ms` desktop proving), context nullifier replay resistance, consensus `ValidityWindows`, monotonic epoch supersession in `SdkPersistentState`, and off-chain verification verified 1:1 across native and RISC0 guest targets. See [membership-proof-spec.md](docs/nft-wallet/membership-proof-spec.md) and [benchmarks.md](docs/nft-wallet/benchmarks.md).
 - **Logos Storage Media Pipeline & Privacy-First Metadata Resolver (`sdk-engine/src/media.rs`, `store.rs`):** Supports `logos://` and `cid:` URIs via `logos-storage-nim` REST (`transport=mix&advertise=false` on Private accounts) and Basecamp `storage_module` staging/ingestion; `Simple`/`Expanded` metadata JSON parsing; isolated local cache (`metadata/`, `assets/`, `staging/`); `1 MiB` metadata JSON and `16 MiB` media asset caps; persisted `centralized_media_fetch_enabled` and `allow_centralized_media_for_private_accounts` (default `false`, blocking centralized HTTP with zero network requests on Private accounts unless explicitly opted in); 6 C-ABI FFI exports (`e_wallet_*media*` / `e_wallet_resolve_nft_metadata`); and `evice-wallet nft media {policy, upload, fetch}`.
 
@@ -318,7 +318,7 @@ cargo run -p sdk-engine --bin e-prover-daemon -- --status
 
 ### On-Chain Program Deployment & Testimonials (`lez-dispatcher`)
 
-Deploy smart contracts and submit testimonials attributed to `SUBMISSION_ID` using `Justfile` tasks or `lez-dispatcher`:
+Deploy smart contracts and submit testimonials attributed to `submissions.json` (`wallet`) using `Justfile` tasks or `lez-dispatcher`:
 
 ```bash
 # Check current deployment registry status
@@ -329,7 +329,7 @@ just status
 just deploy-program <path-to-bin> standalone
 # or: cargo run -p lez-dispatcher -- deploy --bin <path-to-bin> --network standalone
 
-# Submit an on-chain testimonial attributed to SUBMISSION_ID
+# Submit an on-chain testimonial attributed to submissions.json (wallet)
 just submit-testimonial "Built with Evice Wallet SDK! Fast, private, and developer-friendly." "alice"
 # or: cargo run -p lez-dispatcher -- submit-testimonial --text "..." --username "alice"
 

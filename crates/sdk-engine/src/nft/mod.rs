@@ -22,8 +22,9 @@ pub mod proof;
 pub use proof::{
     DEFAULT_PROOF_VALIDITY_BLOCKS, GeneratedMembershipProof, MAX_MEMBERSHIP_RING_SIZE,
     MAX_PROOF_VALIDITY_BLOCKS, MembershipProofRequest, MembershipPublicKeyView,
-    MembershipVerificationOutcome, VerifyMembershipProofRequest,
-    verify_proof_offchain_standalone as verify_nft_proof_offchain,
+    MembershipVerificationOutcome, NftGateStateView, SubmitNftGateProofRequest,
+    VerifyMembershipProofRequest, encode_verify_and_gate_calldata, gate_state_to_view,
+    parse_submission_id_bytes, verify_proof_offchain_standalone as verify_nft_proof_offchain,
 };
 
 /// Canonical deployed NFT program ID on LEZ Testnet v0.4.1 (`logos-blockchain/lez-programs`).

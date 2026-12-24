@@ -40,9 +40,11 @@ pub use media::{
 pub use nft::{
     DEFAULT_NFT_PROGRAM_ID, DEFAULT_PROOF_VALIDITY_BLOCKS, GeneratedMembershipProof,
     MAX_MEMBERSHIP_RING_SIZE, MAX_PROOF_VALIDITY_BLOCKS, MembershipProofRequest,
-    MembershipPublicKeyView, MembershipVerificationOutcome, NftCollectionView, NftHoldingKind,
-    NftItemView, NftMetadataStandard, NftMetadataStatus, NftMetadataView, PendingNftCreditView,
-    VerifyMembershipProofRequest, default_nft_program_id, verify_nft_proof_offchain,
+    MembershipPublicKeyView, MembershipVerificationOutcome, NftCollectionView, NftGateStateView,
+    NftHoldingKind, NftItemView, NftMetadataStandard, NftMetadataStatus, NftMetadataView,
+    PendingNftCreditView, SubmitNftGateProofRequest, VerifyMembershipProofRequest,
+    default_nft_program_id, encode_verify_and_gate_calldata, gate_state_to_view,
+    parse_submission_id_bytes, verify_nft_proof_offchain,
 };
 pub use pow::{BridgeDepositStatusView, ChannelDepositResult, PowBridgeManager, PowStatusView};
 pub use request::{

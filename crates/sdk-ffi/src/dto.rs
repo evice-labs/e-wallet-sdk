@@ -165,6 +165,8 @@ pub struct RequestStatusDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tx_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof: Option<serde_json::Value>,
@@ -178,6 +180,7 @@ impl From<&RequestStatus> for RequestStatusDto {
             RequestStatus::PendingApproval => Self {
                 status: "pending_approval".to_string(),
                 tx_hash: None,
+                block_id: None,
                 reason: None,
                 proof: None,
                 bundle_json: None,
@@ -185,6 +188,7 @@ impl From<&RequestStatus> for RequestStatusDto {
             RequestStatus::Approved => Self {
                 status: "approved".to_string(),
                 tx_hash: None,
+                block_id: None,
                 reason: None,
                 proof: None,
                 bundle_json: None,
@@ -192,6 +196,7 @@ impl From<&RequestStatus> for RequestStatusDto {
             RequestStatus::Submitted { tx_hash } => Self {
                 status: "submitted".to_string(),
                 tx_hash: Some(hex::encode(tx_hash)),
+                block_id: None,
                 reason: None,
                 proof: None,
                 bundle_json: None,
@@ -199,6 +204,7 @@ impl From<&RequestStatus> for RequestStatusDto {
             RequestStatus::Rejected => Self {
                 status: "rejected".to_string(),
                 tx_hash: None,
+                block_id: None,
                 reason: None,
                 proof: None,
                 bundle_json: None,
@@ -206,13 +212,15 @@ impl From<&RequestStatus> for RequestStatusDto {
             RequestStatus::Cancelled => Self {
                 status: "cancelled".to_string(),
                 tx_hash: None,
+                block_id: None,
                 reason: None,
                 proof: None,
                 bundle_json: None,
             },
-            RequestStatus::Confirmed { tx_hash, .. } => Self {
+            RequestStatus::Confirmed { tx_hash, block_id } => Self {
                 status: "confirmed".to_string(),
                 tx_hash: Some(hex::encode(tx_hash)),
+                block_id: Some(*block_id),
                 reason: None,
                 proof: None,
                 bundle_json: None,
@@ -220,6 +228,7 @@ impl From<&RequestStatus> for RequestStatusDto {
             RequestStatus::ProofReady { proof_json } => Self {
                 status: "proof_ready".to_string(),
                 tx_hash: None,
+                block_id: None,
                 reason: None,
                 proof: serde_json::from_str(proof_json).ok(),
                 bundle_json: Some(proof_json.clone()),
@@ -227,6 +236,7 @@ impl From<&RequestStatus> for RequestStatusDto {
             RequestStatus::TimedOut => Self {
                 status: "timed_out".to_string(),
                 tx_hash: None,
+                block_id: None,
                 reason: Some("Approval request timed out".to_string()),
                 proof: None,
                 bundle_json: None,
@@ -234,6 +244,7 @@ impl From<&RequestStatus> for RequestStatusDto {
             RequestStatus::Failed { reason } => Self {
                 status: "failed".to_string(),
                 tx_hash: None,
+                block_id: None,
                 reason: Some(reason.clone()),
                 proof: None,
                 bundle_json: None,
@@ -373,6 +384,21 @@ impl From<&ApprovalPrompt> for ApprovalPromptDto {
                 "nft_membership_proof",
                 "proof_request",
                 Some(gate_program_id.unwrap_or(*nft_program_id).to_string()),
+                Some(collection_id.to_string()),
+                None,
+                None,
+                None,
+                Some(context.clone()),
+            ),
+            RequestKind::NftGateAction {
+                gate_program_id,
+                collection_id,
+                context,
+                ..
+            } => (
+                "nft_gate_action",
+                "nft_gate_action",
+                Some(gate_program_id.to_string()),
                 Some(collection_id.to_string()),
                 None,
                 None,

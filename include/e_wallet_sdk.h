@@ -461,6 +461,27 @@ char *e_wallet_dapp_request_membership_proof(struct FfiSdkEngine *engine,
                                              const char *options_json_opt);
 
 /**
+ * Inspect an initialized on-chain `nft-gate-verifier` state without requiring account access.
+ */
+char *e_wallet_get_nft_gate_state(struct FfiSdkEngine *engine,
+                                  const char *gate_account_id,
+                                  const char *gate_program_id_opt);
+
+/**
+ * Submit a private membership proof to an on-chain gate program (`ProofOnly`).
+ *
+ * Requires ONLY `GrantKind::NftMembershipProof`. Does not require or expose wallet accounts
+ * to the requesting dApp.
+ */
+char *e_wallet_dapp_submit_nft_gate_proof(struct FfiSdkEngine *engine,
+                                          const char *session_id,
+                                          const char *gate_account_id,
+                                          const char *gate_program_id_opt,
+                                          const char *expected_context,
+                                          const char *submission_id,
+                                          const char *proof_payload);
+
+/**
  * Start EmPoWer PoW mining on the connected L1 node (`PUT /pow/mining/start`).
  */
 char *e_wallet_pow_start_mining(struct FfiSdkEngine *engine, uint32_t threads);

@@ -1,6 +1,9 @@
 use anyhow::{Context, Result};
+use borsh::BorshDeserialize;
 use clap::{Parser, Subcommand};
 use lee::AccountId;
+use nft_gate_verifier::{GateMessage, GateState};
+use nft_membership_verifier::compute_collection_set_root;
 use program_loader_core::MAX_SEGMENT_DATA_LEN;
 use sequencer_service_rpc::SequencerClient;
 use serde::{Deserialize, Serialize};
@@ -78,6 +81,51 @@ pub fn save_deployments(cfg: &DeploymentsConfig) -> Result<()> {
     Ok(())
 }
 
+fn resolve_account_mention(
+    raw: &str,
+    wallet_core: &WalletCore<SequencerClient>,
+) -> Result<AccountId> {
+    let mention = CliAccountMention::from_str(raw)
+        .map_err(|e| anyhow::anyhow!("Invalid account mention '{}': {}", raw, e))?;
+    Ok(extract_account_id(mention.resolve(wallet_core.storage())?))
+}
+
+fn resolve_gate_program_id(
+    deployments: &DeploymentsConfig,
+    network: &str,
+    explicit: Option<String>,
+    wallet_core: &WalletCore<SequencerClient>,
+) -> Result<AccountId> {
+    let prog_str = explicit
+        .or_else(|| {
+            deployments
+                .networks
+                .get(network)
+                .and_then(|n| n.nft_gate_verifier_program_header.clone())
+        })
+        .or_else(|| deployments.nft_gate_verifier_program_header.clone())
+        .context("No gate verifier program header specified and deployments.json has null nft_gate_verifier_program_header")?;
+    resolve_account_mention(&prog_str, wallet_core)
+}
+
+fn decode_member_keys(keys_hex: &[String]) -> Result<Vec<[u8; 32]>> {
+    let mut out = Vec::with_capacity(keys_hex.len());
+    for raw in keys_hex {
+        let clean = raw
+            .trim()
+            .strip_prefix("0x")
+            .or_else(|| raw.trim().strip_prefix("0X"))
+            .unwrap_or_else(|| raw.trim());
+        let bytes =
+            hex::decode(clean).with_context(|| format!("Invalid member key hex '{}'", raw))?;
+        let arr: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Member key '{}' must be 32 bytes (64 hex chars)", raw))?;
+        out.push(arr);
+    }
+    Ok(out)
+}
+
 fn extract_account_id(acc: AccountIdWithPrivacy) -> AccountId {
     match acc {
         AccountIdWithPrivacy::Public(id) | AccountIdWithPrivacy::Private(id) => id,
@@ -122,12 +170,40 @@ fn resolve_payer_id(
     Ok(first)
 }
 
+#[derive(Deserialize, Debug, Default)]
+struct SubmissionsConfig {
+    wallet: Option<String>,
+    #[allow(dead_code)]
+    nft: Option<String>,
+    #[allow(dead_code)]
+    blockchain: Option<String>,
+}
+
 fn get_default_submission_id() -> Result<[u8; 32]> {
-    let raw =
-        std::fs::read_to_string("SUBMISSION_ID").context("Could not read SUBMISSION_ID file")?;
-    let trimmed = raw.trim();
+    const EMBEDDED_SUBMISSIONS: &str = include_str!("../../../submissions.json");
+    let raw_json = std::fs::read_to_string("submissions.json")
+        .unwrap_or_else(|_| EMBEDDED_SUBMISSIONS.to_string());
+    let cfg: SubmissionsConfig =
+        serde_json::from_str(&raw_json).context("Failed to parse submissions.json")?;
+    let entry = cfg
+        .wallet
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .context("Missing 'wallet' entry in submissions.json")?;
+    let clean_hex = entry
+        .strip_prefix("0x")
+        .or_else(|| entry.strip_prefix("0X"))
+        .unwrap_or(entry);
+    if clean_hex.len() == 64 && clean_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let bytes = hex::decode(clean_hex).context("Invalid hex wallet submission_id")?;
+        let arr: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("wallet submission_id must be 32 bytes"))?;
+        return Ok(arr);
+    }
     let mut hasher = Sha256::new();
-    hasher.update(trimmed.as_bytes());
+    hasher.update(entry.as_bytes());
     Ok(hasher.finalize().into())
 }
 
@@ -220,7 +296,7 @@ enum Commands {
         )]
         network: String,
     },
-    /// Submit an on-chain testimonial attributed to SUBMISSION_ID
+    /// Submit an on-chain testimonial attributed to submissions.json (`wallet`)
     SubmitTestimonial {
         #[arg(long, help = "Testimonial text message (max 280 bytes)")]
         text: String,
@@ -228,7 +304,7 @@ enum Commands {
         username: Option<String>,
         #[arg(
             long,
-            help = "Hex-encoded 32-byte submission identifier (defaults to SUBMISSION_ID file)"
+            help = "Hex-encoded 32-byte submission identifier (defaults to 'wallet' in submissions.json)"
         )]
         submission_id: Option<String>,
         #[arg(long, help = "Target program header (defaults to deployments.json)")]
@@ -246,6 +322,75 @@ enum Commands {
     },
     /// Inspect deployments.json and on-chain environment status
     Status {
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Initialize a new or existing on-chain NFT gate actor account
+    InitNftGate {
+        #[arg(long, help = "NFT program ID (e.g. DCRRy1br...)")]
+        nft_program: String,
+        #[arg(long, help = "Collection definition AccountId")]
+        collection_id: String,
+        #[arg(long, num_args = 1.., help = "Hex-encoded 32-byte Ristretto member public keys")]
+        members: Vec<String>,
+        #[arg(
+            long,
+            help = "Optional existing gate public account ID (creates fresh account if omitted)"
+        )]
+        gate_account: Option<String>,
+        #[arg(
+            long,
+            help = "NFT gate verifier program header (defaults to deployments.json)"
+        )]
+        program: Option<String>,
+        #[arg(long, help = "Payer/authority public account")]
+        payer: Option<String>,
+        #[arg(
+            long,
+            default_value = "standalone",
+            help = "Network target: standalone or testnet"
+        )]
+        network: String,
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Register additional blinded member keys into an initialized NFT gate
+    RegisterGateMembers {
+        #[arg(long, help = "Initialized gate actor public account ID")]
+        gate_account: String,
+        #[arg(long, num_args = 1.., help = "Hex-encoded 32-byte Ristretto member public keys")]
+        members: Vec<String>,
+        #[arg(
+            long,
+            help = "NFT gate verifier program header (defaults to deployments.json)"
+        )]
+        program: Option<String>,
+        #[arg(long, help = "Payer/authority public account")]
+        payer: Option<String>,
+        #[arg(
+            long,
+            default_value = "standalone",
+            help = "Network target: standalone or testnet"
+        )]
+        network: String,
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Inspect an initialized on-chain NFT gate actor state
+    InspectNftGate {
+        #[arg(long, help = "Gate actor public account ID")]
+        gate_account: String,
+        #[arg(
+            long,
+            help = "NFT gate verifier program header (defaults to deployments.json)"
+        )]
+        program: Option<String>,
+        #[arg(
+            long,
+            default_value = "standalone",
+            help = "Network target: standalone or testnet"
+        )]
+        network: String,
         #[arg(long, default_value = "false")]
         json: bool,
     },
@@ -481,6 +626,223 @@ async fn main() -> Result<()> {
                 println!("    Transaction Hash: {}", tx_hash);
                 println!("    Block ID:         {}", block_id);
                 println!("    PDA Account:      Public/{}", pda_id);
+            }
+            Ok(())
+        }
+
+        Commands::InitNftGate {
+            nft_program,
+            collection_id,
+            members,
+            gate_account,
+            program,
+            payer,
+            network,
+            json,
+        } => {
+            let mut wallet_core = get_wallet_core(&network)?;
+            let gate_prog = resolve_gate_program_id(&deployments, &network, program, &wallet_core)?;
+            let nft_prog_id = resolve_account_mention(&nft_program, &wallet_core)?;
+            let col_id = resolve_account_mention(&collection_id, &wallet_core)?;
+            let member_keys = decode_member_keys(&members)?;
+            let payer_id = resolve_payer_id(&wallet_core, payer)?;
+
+            let gate_id = if let Some(existing) = gate_account {
+                resolve_account_mention(&existing, &wallet_core)?
+            } else {
+                let id = wallet_core.create_new_account_public(None).0;
+                wallet_core.store_persistent_data()?;
+                id
+            };
+
+            let anchor_block_id = wallet_core
+                .get_last_block_id()
+                .await
+                .context("Failed to fetch current block height for gate anchor")?;
+
+            let set_root = compute_collection_set_root(
+                nft_prog_id.value(),
+                col_id.value(),
+                anchor_block_id,
+                &member_keys,
+            );
+
+            let msg = GateMessage::InitializeGate {
+                nft_program_id: *nft_prog_id.value(),
+                collection_id: *col_id.value(),
+                anchor_block_id,
+                initial_members: member_keys.clone(),
+            };
+            let calldata = borsh::to_vec(&msg)?;
+
+            let mentions = vec![
+                wallet::AccountIdentity::Public(gate_id).select_program_actor_state(gate_prog),
+            ];
+            let tx_hash = wallet_core
+                .send_pub_tx_paid_by(mentions, 0, calldata, Some(payer_id))
+                .await
+                .map_err(|e| anyhow::anyhow!("InitializeGate tx failed: {:?}", e))?;
+            let (_, block_id) = wallet_core
+                .poller()
+                .poll_tx(tx_hash)
+                .await
+                .context("InitializeGate confirmation failed")?;
+
+            if json {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "gate_account": format!("Public/{}", gate_id),
+                        "program_id": format!("Public/{}", gate_prog),
+                        "collection_id": col_id.to_string(),
+                        "anchor_block_id": anchor_block_id,
+                        "ring_size": member_keys.len(),
+                        "set_root_hex": hex::encode(set_root),
+                        "tx_hash": tx_hash.to_string(),
+                        "block_id": block_id.to_string(),
+                    })
+                );
+            } else {
+                println!("[✓] NFT Gate Initialized!");
+                println!("    Gate Account:    Public/{}", gate_id);
+                println!("    Program Header:  Public/{}", gate_prog);
+                println!("    Collection ID:   {}", col_id);
+                println!("    Anchor Block:    {}", anchor_block_id);
+                println!("    Ring Size:       {}", member_keys.len());
+                println!("    Set Root:        {}", hex::encode(set_root));
+                println!("    Tx Hash:         {} (block {})", tx_hash, block_id);
+            }
+            Ok(())
+        }
+
+        Commands::RegisterGateMembers {
+            gate_account,
+            members,
+            program,
+            payer,
+            network,
+            json,
+        } => {
+            let wallet_core = get_wallet_core(&network)?;
+            let gate_prog = resolve_gate_program_id(&deployments, &network, program, &wallet_core)?;
+            let gate_id = resolve_account_mention(&gate_account, &wallet_core)?;
+            let new_members = decode_member_keys(&members)?;
+            let payer_id = resolve_payer_id(&wallet_core, payer)?;
+
+            let anchor_block_id = wallet_core
+                .get_last_block_id()
+                .await
+                .context("Failed to fetch current block height for gate anchor")?;
+
+            let msg = GateMessage::RegisterMembers {
+                anchor_block_id,
+                new_members: new_members.clone(),
+            };
+            let calldata = borsh::to_vec(&msg)?;
+
+            let mentions = vec![
+                wallet::AccountIdentity::Public(gate_id).select_program_actor_state(gate_prog),
+            ];
+            let tx_hash = wallet_core
+                .send_pub_tx_paid_by(mentions, 0, calldata, Some(payer_id))
+                .await
+                .map_err(|e| anyhow::anyhow!("RegisterMembers tx failed: {:?}", e))?;
+            let (_, block_id) = wallet_core
+                .poller()
+                .poll_tx(tx_hash)
+                .await
+                .context("RegisterMembers confirmation failed")?;
+
+            if json {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "gate_account": format!("Public/{}", gate_id),
+                        "program_id": format!("Public/{}", gate_prog),
+                        "anchor_block_id": anchor_block_id,
+                        "added_members": new_members.len(),
+                        "tx_hash": tx_hash.to_string(),
+                        "block_id": block_id.to_string(),
+                    })
+                );
+            } else {
+                println!(
+                    "[✓] Registered {} member(s) on NFT gate Public/{} (tx {}, block {})",
+                    new_members.len(),
+                    gate_id,
+                    tx_hash,
+                    block_id
+                );
+            }
+            Ok(())
+        }
+
+        Commands::InspectNftGate {
+            gate_account,
+            program,
+            network,
+            json,
+        } => {
+            let wallet_core = get_wallet_core(&network)?;
+            let gate_prog = resolve_gate_program_id(&deployments, &network, program, &wallet_core)?;
+            let gate_id = resolve_account_mention(&gate_account, &wallet_core)?;
+            let actor = lee::Actor::new(gate_id, gate_prog);
+            let acc = wallet_core
+                .get_account_view(actor)
+                .await
+                .map_err(|e| anyhow::anyhow!("Failed fetching gate actor view: {:?}", e))?
+                .with_context(|| format!("Gate account {} not found", gate_id))?;
+            let raw = acc
+                .data
+                .actor_states
+                .get(&gate_prog)
+                .with_context(|| format!("Gate account {} has empty actor state", gate_id))?;
+            let state = GateState::try_from_slice(raw.as_ref())
+                .context("Failed decoding GateState Borsh data")?;
+            let member_keys_hex: Vec<String> = state.member_keys.iter().map(hex::encode).collect();
+
+            if json {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "gate_account": format!("Public/{}", gate_id),
+                        "program_id": format!("Public/{}", gate_prog),
+                        "initialized": state.initialized,
+                        "nft_program_id": AccountId::new(state.nft_program_id).to_string(),
+                        "collection_id": AccountId::new(state.collection_id).to_string(),
+                        "anchor_block_id": state.anchor_block_id,
+                        "ring_size": state.member_keys.len(),
+                        "member_keys_hex": member_keys_hex,
+                        "set_root_hex": hex::encode(state.set_root),
+                        "verified_action_count": state.verified_action_count,
+                        "used_nullifier_count": state.used_context_nullifiers.len(),
+                        "revoked_epoch_tag_count": state.revoked_epoch_tags.len(),
+                    })
+                );
+            } else {
+                println!("NFT Gate State: Public/{}", gate_id);
+                println!("  Program Header:       Public/{}", gate_prog);
+                println!("  Initialized:          {}", state.initialized);
+                println!(
+                    "  NFT Program ID:       {}",
+                    AccountId::new(state.nft_program_id)
+                );
+                println!(
+                    "  Collection ID:        {}",
+                    AccountId::new(state.collection_id)
+                );
+                println!("  Anchor Block:         {}", state.anchor_block_id);
+                println!("  Ring Size:            {}", state.member_keys.len());
+                println!("  Set Root:             {}", hex::encode(state.set_root));
+                println!("  Verified Actions:     {}", state.verified_action_count);
+                println!(
+                    "  Used Nullifiers:      {}",
+                    state.used_context_nullifiers.len()
+                );
+                println!("  Revoked Epoch Tags:   {}", state.revoked_epoch_tags.len());
             }
             Ok(())
         }

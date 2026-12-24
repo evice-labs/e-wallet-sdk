@@ -131,6 +131,17 @@ impl ApprovalPrompt {
                     collection_id, context,
                 )
             }
+            RequestKind::NftGateAction {
+                gate_account_id,
+                collection_id,
+                context,
+                ..
+            } => {
+                format!(
+                    "Submit private membership proof to gate {} for collection {} (context '{}')",
+                    gate_account_id, collection_id, context,
+                )
+            }
             RequestKind::GenericCall { description, .. } => description
                 .clone()
                 .unwrap_or_else(|| "Generic program call".to_string()),
