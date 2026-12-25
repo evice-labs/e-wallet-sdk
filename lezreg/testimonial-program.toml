@@ -4,7 +4,7 @@ version = "0.1.0"
 label = "Evice Labs"
 description = "On-chain zkVM testimonial and feedback registry"
 tags = ["testimonial", "feedback", "wallet"]
-idl = "../idl/testimonial_program.v2.json"
+idl = "../idl/testimonial_program.json"
 
 [source]
 repo = "https://github.com/evice-labs/e-wallet-sdk"

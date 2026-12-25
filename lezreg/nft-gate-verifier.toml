@@ -4,7 +4,7 @@ version = "0.1.0"
 label = "Evice Labs"
 description = "Deterministic ZK NFT collection membership gate verifier"
 tags = ["nft", "privacy", "zk", "verifier"]
-idl = "../idl/nft_gate_verifier.v2.json"
+idl = "../idl/nft_gate_verifier.json"
 
 [source]
 repo = "https://github.com/evice-labs/e-wallet-sdk"
