@@ -1,0 +1,23 @@
+[program]
+name = "nft-gate-verifier"
+version = "0.1.0"
+label = "Evice Labs"
+description = "Deterministic ZK NFT collection membership gate verifier"
+tags = ["nft", "privacy", "zk", "verifier"]
+idl = "../idl/nft_gate_verifier.v2.json"
+
+[source]
+repo = "https://github.com/evice-labs/e-wallet-sdk"
+docker_root = "."
+
+[build]
+risc0_build = "3.0.7"
+image_tag = "r0.1.91.1"
+image_digest = "fafb377a44e1cfca415577c48d2f7012bda99ed36f2fae27f9a663b9fe6048f0"
+host_rust = "1.91.1"
+manifest_path = "programs/nft-gate-verifier/guest/Cargo.toml"
+binary = "nft-gate-verifier"
+
+[deploy]
+program = "2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN"
+author = "Public/3U5nHVb6qJ4AFsJFvV9X97ty62DCuyP3Lsi7Et2r5iTf"

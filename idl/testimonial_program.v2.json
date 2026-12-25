@@ -1,0 +1,90 @@
+{
+  "version": "2",
+  "name": "testimonial_program",
+  "messages": [
+    {
+      "name": "SubmitTestimonial",
+      "tag": 0,
+      "docs": "Submit an on-chain testimonial attributed to a 32-byte submission identifier.",
+      "fields": [
+        {
+          "name": "submission_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "text",
+          "type": "string"
+        },
+        {
+          "name": "username",
+          "type": {
+            "option": "string"
+          }
+        }
+      ]
+    }
+  ],
+  "state_types": [
+    "TestimonialState"
+  ],
+  "events": [],
+  "types": [
+    {
+      "name": "TestimonialRecord",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "submission_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "submitter",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "text",
+          "type": "string"
+        },
+        {
+          "name": "username",
+          "type": {
+            "option": "string"
+          }
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "TestimonialState",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "records",
+          "type": {
+            "vec": {
+              "defined": "TestimonialRecord"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
