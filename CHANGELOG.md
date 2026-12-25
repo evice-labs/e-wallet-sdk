@@ -2,6 +2,24 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
+## [v0.5.0] - 2026-12-25
+
+### Native NFT Wallet, Logos Storage Media Privacy, ZK Membership Proofs & ProofOnly Gate APIs
+- **Program Registry Verifier (`crates/sdk-engine/src/verifier.rs`):**
+  - Replaced legacy verification logic with `LezRegVerifier` (`lezreg-sdk`, read-only) querying the live LEZ Program Registry directly without fallback.
+- **Native Public/Private NFT Engine & CLI (`crates/sdk-engine/src/nft/`, `crates/cli/`):**
+  - Added `nft_core` Public/Private NFT discovery, pending credit detection, holding initialization, transfers, collection grouping, C-ABI bindings, and `evice-wallet nft` CLI subcommands.
+- **Logos Storage Media Resolver & Privacy Policy (`crates/sdk-engine/src/media/`):**
+  - Added `logos-storage-module` upload/download integration, explicit media privacy policies (blocking centralized HTTP fetches for Private accounts with zero network calls), and local media staging.
+- **ZK Collection Membership Prover & Gate Verifier (`crates/nft-membership/`, `programs/nft-gate-verifier/`):**
+  - Implemented deterministic `#![no_std]` `nft-membership-verifier` (`GK-MultiTag` over Ristretto255), client `nft-membership-prover`, RISC0 `nft-gate-verifier` actor program, monotonic epoch store, and pure-Rust `offchain_verify` example.
+- **Standalone `ProofOnly` Sessions & Granular Capabilities (`crates/sdk-engine/src/session.rs`, `request.rs`, `approval.rs`, `api/dapp.rs`):**
+  - Added `NftMembershipProof`, `NftRead`, and `NftProposeTransfer` (`SingleAsset` / `CollectionWide`) grants with per-grant revocation (`revoke_session_grant`), strict isolation blocking `ProofOnly` sessions from account/balance/NFT enumeration and proposals, and bounded automatic block-sync guards (`MAX_AUTO_SYNC_BLOCK_GAP`).
+- **On-Chain NFT Gate Submission, Tooling & Testnet Registry (`crates/sdk-ffi/`, `crates/evidence-tool/`, `tools/dispatcher/`, `idl/`, `lezreg/`, `deployments.json`):**
+  - Added `dapp_get_nft_gate_state` and `dapp_submit_nft_gate_proof` (`ProofOnly`, **78** exported `e_wallet_*` C-ABI symbols, **0** `PolicyApprovalHandler`), regenerated `include/e_wallet_sdk.h`, consolidated attribution IDs in `submissions.json`, added `evidence-tool --mode nft-gate` and `lez-dispatcher` gate commands.
+  - Deployed `nft-gate-verifier` on LEZ Testnet (`Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN`, `DeployAndRegister`, block `29791`), recorded it in `deployments.json` and `evidence-tool` defaults, registered `testimonial-program` (`4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak`, block `29804`), and added SPEL IDLs (`idl/*.json`) and `lezreg/*.toml` manifests.
+  - Bumped workspace version in `Cargo.toml` to `0.5.0`.
+
 ## [v0.4.4] - 2026-12-10
 
 ### Vault Passphrase Rotation Hardening & Locked-Keystore Restore Coverage
