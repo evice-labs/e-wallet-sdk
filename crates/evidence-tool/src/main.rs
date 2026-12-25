@@ -110,7 +110,9 @@ fn get_deployed_program(mode: AuditMode) -> Option<String> {
         AuditMode::Testimonial => {
             Some("Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak".to_string())
         }
-        AuditMode::NftGate => None,
+        AuditMode::NftGate => {
+            Some("Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN".to_string())
+        }
     }
 }
 
@@ -325,7 +327,7 @@ async fn main() -> Result<()> {
         .or_else(|| get_deployed_program(cli.mode))
         .unwrap_or_else(|| match cli.mode {
             AuditMode::Testimonial => "Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak".into(),
-            AuditMode::NftGate => "Not Deployed (null)".into(),
+            AuditMode::NftGate => "Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN".into(),
         });
 
     match cli.mode {
