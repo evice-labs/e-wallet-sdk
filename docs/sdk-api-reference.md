@@ -77,7 +77,7 @@ Retrieves engine metadata, API compatibility version, and runtime status.
 ```json
 {
   "ok": true,
-  "sdk_version": "0.4.3",
+  "sdk_version": "0.5.0",
   "api_version": 1,
   "network": "testnet-0.4",
   "wallet_initialized": true,
