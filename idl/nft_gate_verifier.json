@@ -1,0 +1,451 @@
+{
+  "version": "2",
+  "name": "nft_gate_verifier",
+  "messages": [
+    {
+      "name": "InitializeGate",
+      "tag": 0,
+      "docs": "Initializes a new NFT gate actor account with its NFT program ID, collection ID, anchor block height, and initial blinded member keys.",
+      "fields": [
+        {
+          "name": "nft_program_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "collection_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "anchor_block_id",
+          "type": "u64"
+        },
+        {
+          "name": "initial_members",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "RegisterMembers",
+      "tag": 1,
+      "docs": "Appends additional blinded Ristretto member public keys to an initialized gate and updates its anchor block and set root.",
+      "fields": [
+        {
+          "name": "anchor_block_id",
+          "type": "u64"
+        },
+        {
+          "name": "new_members",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "VerifyAndGate",
+      "tag": 2,
+      "docs": "Deterministically verifies a Wallez-NFT-Membership-v1 GK-MultiTag proof against the gate state, records the scoped context nullifier, and emits GateVerifiedEvent.",
+      "fields": [
+        {
+          "name": "expected_context_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "current_block_hint",
+          "type": "u64"
+        },
+        {
+          "name": "submission_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "proof",
+          "type": {
+            "defined": "MembershipProof"
+          }
+        }
+      ]
+    }
+  ],
+  "state_types": [
+    "GateState"
+  ],
+  "events": [
+    {
+      "name": "GateVerified",
+      "selector": "6c79e094c71f5af5",
+      "type": {
+        "defined": "GateVerifiedEvent"
+      }
+    }
+  ],
+  "types": [
+    {
+      "name": "ContextNullifierEntry",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "context_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "context_nullifier",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "GateState",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "initialized",
+          "type": "bool"
+        },
+        {
+          "name": "nft_program_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "collection_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "anchor_block_id",
+          "type": "u64"
+        },
+        {
+          "name": "member_keys",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "set_root",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "used_context_nullifiers",
+          "type": {
+            "vec": {
+              "defined": "ContextNullifierEntry"
+            }
+          }
+        },
+        {
+          "name": "revoked_epoch_tags",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "verified_action_count",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "GateVerifiedEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "submission_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "collection_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "context_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "context_nullifier",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "epoch",
+          "type": "u64"
+        },
+        {
+          "name": "action_index",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "MembershipPublicInputs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "protocol_version",
+          "type": "u8"
+        },
+        {
+          "name": "nft_program_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "collection_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "anchor_block_id",
+          "type": "u64"
+        },
+        {
+          "name": "expires_at_block",
+          "type": "u64"
+        },
+        {
+          "name": "context_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "epoch",
+          "type": "u64"
+        },
+        {
+          "name": "set_root",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "MembershipProof",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "public_inputs",
+          "type": {
+            "defined": "MembershipPublicInputs"
+          }
+        },
+        {
+          "name": "context_nullifier",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "current_epoch_tag",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "prior_revocation_tags",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "cl",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "ca",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "cb",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "cd",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "f",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "za",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "zb",
+          "type": {
+            "vec": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        },
+        {
+          "name": "zd",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
