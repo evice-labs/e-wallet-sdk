@@ -29,7 +29,6 @@ use std::time::{Duration, Instant};
 
 use integration_tests::harness::{MockApprovalHandler, TestEnv};
 use lee::AccountId;
-use lee::privacy_preserving_transaction::circuit::ProgramCatalog;
 use nft_core::{Message as NftMessage, MetadataStandard, NftMetadata};
 use nft_gate_verifier::GateMessage;
 use nft_membership_prover::MemberSecretKey;
@@ -54,7 +53,7 @@ use sequencer_service_rpc::SequencerClient;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use wallet::program_facades::program_loader::ProgramLoader;
-use wallet::{AccountIdentity, AsyncDelivery, WalletCore};
+use wallet::{AccountIdentity, WalletCore};
 
 const SUBMISSION_ID: &str = "c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01";
 const CONTEXT_V1: &str = "evice-e2e-gate:members:v1";
@@ -580,6 +579,7 @@ async fn test_real_proving_nft_wallet_end_to_end() {
         .expect("cached artwork path must be populated");
     assert!(Path::new(img_local).exists(), "cached artwork missing");
     println!("[STORAGE] direct fetch resolved metadata + artwork ({img_local})");
+    println!("[STORAGE] direct fetch resolved metadata + artwork ({img_local})");
 
     // Private accounts must request Mix transport with advertise=false and never silently downgrade to direct.
     let private_mix_check = engine
@@ -652,30 +652,31 @@ async fn test_real_proving_nft_wallet_end_to_end() {
         .await
         .expect("connect internal_wallet_ui");
 
-    // Fund public accounts directly from Genesis Alice
-    let native_prog = lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID;
+    // Fund public accounts directly from Genesis Alice using PublicForeign so fresh accounts are admitted on LEZ v0.4.1.
+    let accounts_snapshot = engine.list_all_accounts().await.expect("list_all_accounts");
     for (recipient, amount, label) in [
         (pub_owner, 500_000_000_000u128, "fund_pub_owner"),
         (pub_copy_holder, 100_000_000_000u128, "fund_pub_copy_holder"),
         (pub_recipient, 100_000_000_000u128, "fund_pub_recipient"),
     ] {
-        let (tx, _) = admin_wallet
-            .send_tx(
-                vec![
-                    AccountIdentity::Public(alice_id).select_program_actor_state(native_prog),
-                    AccountIdentity::PublicNoSign(recipient)
-                        .select_program_actor_state(native_prog)
-                        .without_authorization(),
-                ],
-                0,
-                borsh::to_vec(&lee_core::native_token::Message::Transfer {
-                    to: recipient,
-                    amount,
-                })
-                .unwrap(),
-                &ProgramCatalog::default(),
-                None,
-                AsyncDelivery::default(),
+        let pk_hex = accounts_snapshot
+            .iter()
+            .find(|a| a.account_id == recipient)
+            .and_then(|a| a.public_key.as_deref())
+            .unwrap_or_else(|| panic!("missing initial public_key for {label}"));
+        let initial_key = pk_hex
+            .parse::<lee_core::signing_key::SigningKeyState>()
+            .unwrap_or_else(|e| panic!("invalid initial_key for {label}: {e}"));
+        let recipient_id = AccountIdentity::public_foreign(initial_key)
+            .unwrap_or_else(|| panic!("public_foreign failed for {label}"));
+        let facade =
+            wallet::program_facades::native_token_transfer::NativeTokenTransfer(&admin_wallet);
+        let (tx, _) = facade
+            .transfer(
+                AccountIdentity::Public(alice_id),
+                recipient_id,
+                amount,
+                wallet::program_facades::CreditDelivery::Automatic,
             )
             .await
             .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
