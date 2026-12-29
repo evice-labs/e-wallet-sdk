@@ -1,4 +1,4 @@
-# Private Membership Proof Benchmarks & Cross-Target Equivalence
+## Private Membership Proof Benchmarks & Cross-Target Equivalence
 
 > **Measured Hardware Benchmark Report, RISC0 zkVM Guest CU / Cycle Consumption & Cross-Target Equivalence Verification.**
 
@@ -8,26 +8,28 @@
 |---|---|
 | **CPU** | Intel(R) Core(TM) i7-6600U CPU @ 2.60GHz (2 cores / 4 threads) |
 | **RAM** | 19 GiB total (`13 GiB` available) |
-| **OS / Kernel** | Linux x86_64 (`7.3.8-arch1-1`) |
+| **OS / Kernel** | Linux x86_64 (`7.3.9-arch1-1`) |
 | **Host Rust Toolchain** | `1.98.1` (`--release`) |
 | **Guest RISC0 Toolchain** | `rustc 1.97.0-dev (e638c6cfe 2026-07-15)`, target `riscv32im-risc0-zkvm-elf` |
 | **zkVM & Curve Stack** | `risc0-zkvm 3.1.0`, `risc0-binfmt 3.0.6`, `curve25519-dalek 4.1.3` (`385adda`, `sys_bigint2`), RISC0 SHA-256 precompile |
-| **Guest User ELF Size** | `269,144` bytes (`programs/nft-gate-verifier/guest`) |
-| **LEZ `ProgramBinary` Size** | `301,568` bytes (with `risc0-zkos-v1compat 2.2.3`) |
-| **Guest `ImageID`** | `4e74367dc1f5f62c09eb5d9a37db9a621643e66ca1ec98c4c65edcb76bcebeab` |
+| **Guest User ELF Size** | `269,072` bytes (`programs/nft-gate-verifier/guest`) |
+| **LEZ `ProgramBinary` Size** | `301,496` bytes (`R0BF`, with `risc0-zkos-v1compat 2.2.3`) |
+| **Guest `ImageID`** | `65312df4a396a695c3dc3edd2ea5b839ee3cd91d7f43b5eabc1e951dc958678d` |
 | **LEZ `MAX_GAS_EXEC` Cap** | `10,000,000` user cycles (`lez/programs/fee/core/src/market.rs`) |
 
 ## 2. Measured Performance & Compute Unit (CU) Gate Results
 
-Measured using `target/release/membership_bench` (`Epoch = 0`, 10 prove iterations after warmup, 50 native off-chain verify iterations after warmup, and real `risc0_zkvm::default_executor()` execution on the compiled `riscv32im-risc0-zkvm-elf` guest ELF).
+Measured using `target/release/membership_bench` (`Epoch = 0`, 10 prove iterations after warmup, 50 native off-chain verify iterations after warmup, and real `risc0_zkvm::default_executor()` execution on the compiled `riscv32im-risc0-zkvm-elf` guest ELF with `RISC0_DEV_MODE` unset).
 
 ### Active Production Configuration (`MAX_RING_SIZE = 16`)
 
 | Ring Size ($N$) | Proof Bytes (Borsh) | Desktop Prove Median (ms) | Off-Chain Verify Median (ms) | RISC0 Guest Cycles | Segments | % of `MAX_GAS_EXEC` (`10M`) | Executor Wall Time (ms) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| **4** | 729 | 1.247 ms | 0.377 ms | 3,729,369 | 4 | **37.29%** | 255.66 ms |
-| **8** | 953 | 1.744 ms | 0.473 ms | 5,094,603 | 6 | **50.95%** | 358.10 ms |
-| **16** | 1,177 | 3.035 ms | 0.745 ms | 7,243,349 | 8 | **72.43%** | 443.08 ms |
+| **4** | 729 | 0.867 ms | 0.314 ms | 3,729,369 | 4 | **37.29%** | 232.53 ms |
+| **8** | 953 | 2.085 ms | 0.433 ms | 5,094,603 | 6 | **50.95%** | 286.43 ms |
+| **16** | 1,177 | 1.878 ms | 0.587 ms | 7,243,349 | 8 | **72.43%** | 350.07 ms |
+
+> **Historical Baseline Note:** Previous sweep before packaging `R0BF` (`ImageID 4e74367d...`) measured identical RISC0 guest cycle counts (`3,729,369` / `5,094,603` / `7,243,349`) and proving medians of `1.247 ms` / `1.744 ms` / `3.035 ms`.
 
 ### Architectural Comparison Sweep
 
@@ -35,9 +37,20 @@ Before locking `MAX_RING_SIZE = 16`, we evaluated larger rings and the initial l
 
 - **Initial `bLSAG-MultiTag` (`sha2` software):** `N = 4` consumed `8,233,935` cycles (`82.34%`); `N = 8` exceeded `MAX_GAS_EXEC` at `14,484,289` cycles (`144.84%`).
 - **`GK-MultiTag` + RISC0 SHA-256 Precompile (`N = 32` / `N = 64`):** `N = 32` consumed `10,753,317` cycles (`107.53%`); `N = 64` consumed `17,159,915` cycles (`171.60%`).
-- **Locked Production Cap (`MAX_RING_SIZE = 16`):** `N = 16` uses `7,243,349` cycles (**`2,756,651` cycles / `27.57%` headroom below `MAX_GAS_EXEC`**), proves in **`3.035 ms`** on a dual-core laptop CPU, and verifies off-chain in **`0.745 ms`**.
+- **Locked Production Cap (`MAX_RING_SIZE = 16`):** `N = 16` uses `7,243,349` cycles (**`2,756,651` cycles / `27.57%` headroom below `MAX_GAS_EXEC`**), proves in **`1.878 ms`** on a dual-core laptop CPU, and verifies off-chain in **`0.587 ms`**.
 
-## 3. Cross-Target Equivalence Verification Matrix (`Native` vs `RISC0 Guest`)
+## 3. On-Chain Compute Unit (CU) & Fee Measurements (LEZ Testnet 0.4)
+
+Observed directly via `lezreg --network testnet deploy` against live LEZ Testnet 0.4 (`https://testnet.lez.logos.co`, registry `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`):
+
+| Operation | Program / Entry | Block | Tx Hash | Simulated Cycles | Gas Limit | Fee Paid (raw / LGO) | Size / Segments |
+|---|---|---:|---|---:|---:|---:|---|
+| **`DeployAndRegister` (`nft-gate-verifier`)** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | `29791` | `35fc972e06e7461a5bf3bbee222e0ed85208db4ade14b54c80416748cdd259f6` | `483,824` | `725,736` | `3,884,624` (`0.003884624` LGO) | `301,496` B (`3` segs, `1,753` B tx) |
+| **`RegisterThirdParty` (`testimonial-program`)** | `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak` (`HKtAFUqr...p9681`) | `29804` | `3fb23a83ee44e5b86d8d96f12f3ecbd44332aa752569603f3b22d8c21d821f89` | `261,647` | `392,471` | `2,104,912` (`0.002104912` LGO) | `1,466` B tx |
+
+Both entries resolve with `idl status: ok` via `lezreg --network testnet show`. For `VerifyAndGate` live on-chain receipts (`gas_exec`, `gas_stor`, `fee_paid`), see the `Real Proving E2E` workflow output (`integration-tests/tests/real_proving_e2e.rs`).
+
+## 4. Cross-Target Equivalence Verification Matrix (`Native` vs `RISC0 Guest`)
 
 All 11 scenarios were executed side-by-side against `nft_membership_verifier::verify_membership_proof` (native x86_64) and `nft-gate-verifier` (compiled `riscv32im-risc0-zkvm-elf` guest inside `default_executor()`):
 
@@ -55,7 +68,7 @@ All 11 scenarios were executed side-by-side against `nft_membership_verifier::ve
 | Same `(context_id, context_nullifier)` | Reject | `REPLAY_DETECTED` | `REPLAY_DETECTED` | Abort | **PASS** |
 | Bit flip in proof scalar `zd` | Reject | `INVALID_PROOF` | `INVALID_PROOF` | Abort | **PASS** |
 
-## 4. Reproduce Locally
+## 5. Reproduce Locally
 
 ```bash
 # 1. Build the RISC0 riscv32im guest ELF (requires risc0 toolchain installed via rzup)
@@ -64,7 +77,11 @@ just build-nft-gate
 # 2. Run membership proof unit tests (prover, verifier, gate actor)
 cargo test -p nft-membership-verifier -p nft-membership-prover -p nft-gate-verifier
 
-# 3. Execute benchmark sweep & 11-case cross-target equivalence suite
-cargo run --release -p nft-membership-prover --bin membership_bench -- \
+# 3. Execute benchmark sweep & 11-case cross-target equivalence suite (RISC0_DEV_MODE unset)
+env -u RISC0_DEV_MODE cargo run --release -p nft-membership-prover --bin membership_bench -- \
     programs/nft-gate-verifier/guest/target/riscv32im-risc0-zkvm-elf/release/nft-gate-verifier
+
+# 4. Run reproducible demo script (plus live standalone LEZ v0.4.1 real-proving E2E when configured)
+./demo.sh
+# DEMO_REQUIRE_LIVE_SEQUENCER=1 NFT_PROGRAM_ELF=/path/to/nft ./demo.sh
 ```

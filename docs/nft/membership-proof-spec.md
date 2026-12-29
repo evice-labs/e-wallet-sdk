@@ -110,3 +110,26 @@ Both on-chain and off-chain verifiers validate in exact order and return identic
 1. **Anonymity Ring Cap (`MAX_RING_SIZE = 16` per single-tx proof):** Bound by LEZ v0.4.1 `MAX_GAS_EXEC = 10,000,000`. Collections with more than 16 holders partition or sample deterministic 16-member anchored rings (`set_root` per subset), meaning single-proof anonymity is bounded to $k$-anonymity ($k \le 16$) rather than full collection-wide $k$ unless multi-tx aggregation or a higher LEZ gas cap is introduced in future protocol releases.
 2. **Revocation Chain Horizon (`MAX_REVOCATION_CHAIN = 8`):** Skipping more than 8 unsubmitted epochs at once is rejected by default unless intermediate epoch revocation tags are published or synced cleanly via `SdkPersistentState`.
 3. **Transfer Freshness Model:** Because shielded LEZ NFT transfers (`PrivacyPreservingTransaction`) are unlinkable on-chain, membership proofs do not track real-time private transfers instantly; instead, freshness is bounded cryptographically via `[anchor_block_id, expires_at_block)` (LEZ `ValidityWindows`) and monotonic epoch supersession (`current_epoch_tag` + `prior_revocation_tags`).
+
+## 7. Logos Storage Media Pipeline, Privacy Boundaries & Payload Limits
+
+Off-chain NFT metadata and artwork resolution (`crates/sdk-engine/src/media.rs`) enforces strict privacy boundaries and hard resource caps:
+
+| Parameter | Limit / Default | Enforcement |
+|---|---|---|
+| **Metadata JSON Limit (`MAX_METADATA_JSON_BYTES`)** | `1 MiB` (`1,048,576` bytes) | Checked before upload and during streaming download; rejects oversize payloads with `payload_too_large`. |
+| **Artwork / Media Asset Limit (`MAX_MEDIA_ASSET_BYTES`)** | `16 MiB` (`16,777,216` bytes) | Checked before upload and during streaming download; magic-byte MIME allowlisting enforced on ingest. |
+| **HTTP Timeout & Redirects** | `15 s` / max `3` redirects | Applied to optional centralized HTTP/HTTPS metadata and media fetches. |
+| **Decentralized URIs** | `logos://<cid>[/path]`, `cid:<cid>[/path]` | Resolved via `logos-storage-nim` REST (`POST /api/storage/v1/data`, `GET /api/storage/v1/data/{cid}/network/{manifest,stream}`) or Basecamp `storage_module` IPC staging. |
+| **Private Account Centralized Fetch** | `false` (default) | `allow_centralized_media_for_private_accounts = false` blocks centralized HTTP/HTTPS fetches with **zero network requests** (`centralized_blocked_private`). |
+| **Private Account Decentralized Fetch** | `transport=mix&advertise=false` | Logos Storage requests for Private accounts route over Mix transport with DHT advertising disabled. |
+
+Assets with disabled, blocked, oversized, missing, or corrupt metadata always remain visible in wallet queries and UI views with explicit `NftMetadataStatus` badges and identifiers.
+
+### Canonical LEZ Testnet 0.4 Program IDs
+
+| Program | Account ID | Notes |
+|---|---|---|
+| **`nft_core`** | `DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w` | Deployed LEZ NFT program |
+| **`nft-gate-verifier`** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | Deployed & registered via `DeployAndRegister` (block `29791`, `idl status: ok`) |
+| **`lez-program-registry`** | `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` | Default source verification registry (`LezRegVerifier`) |
