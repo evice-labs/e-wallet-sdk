@@ -6,8 +6,8 @@ This directory provides the **supporting configuration fixtures and accounts** f
 
 - **First-Class Orchestration:** Integrated directly via root `docker-compose.yml` and `Justfile` (`just dev-start`, `just dev-stop`, `just dev-health`).
 - **Clean Component Separation:** Operational commands live at the repository root, while supporting configuration templates and genesis accounts live in this directory.
-- **Pre-Funded Genesis Accounts:** Includes pre-seeded public and private (shielded) accounts documented in [`genesis_accounts.json`](genesis_accounts.json).
-- **Fast Mock Proving:** Runs under `RISC0_DEV_MODE=1` so block production, transaction validation, and state commitments execute in milliseconds without zkVM STARK proving latency.
+- **Pre-Funded Genesis Accounts:** Includes pre-seeded public and private (shielded) accounts documented in [`genesis_accounts.json`](genesis_accounts.json) aligned with LEZ `v0.4.1` (`34782113`).
+- **Real Proving by Default:** Runs with real STARK proving enabled by default (`RISC0_DEV_MODE` unset / `0`) using `r0vm`. Set `RISC0_DEV_MODE=1` when you explicitly want fast mock proving during local UI/CLI iteration.
 - **Cross-Platform & Isolated:** Runs seamlessly via Docker on Linux and developer workstations, with native Cargo fallback for environments without Docker.
 - **Faucet-Independent:** Pre-funds accounts at genesis for offline development, insulating tests and developer workflows from public testnet faucet availability.
 
@@ -139,7 +139,7 @@ just dev-clean
 The standalone sequencer runs inside a Debian Bookworm environment with custom compilation requirements:
 
 1. **Build & Runtime Dependencies:** The builder stage installs `pkg-config`, `libssl-dev`, `clang`, `cmake`, and `ninja-build` for compiling RocksDB and OpenSSL.
-2. **Fast Mock Proving (`RISC0_DEV_MODE=1`):** In standalone mode, zkVM execution avoids computationally heavy STARK proof generation while validating execution soundness.
+2. **Proving Mode (`RISC0_DEV_MODE`):** Real STARK proving is enabled by default (`RISC0_DEV_MODE` unset / `0`), matching CI's real-proving E2E workflow. Pass `RISC0_DEV_MODE=1` (e.g., `RISC0_DEV_MODE=1 docker compose up -d`) only for fast mock proving during rapid local iteration.
 3. **zkVM Runtime Executor (`r0vm`):** The image includes the official RISC Zero `r0vm` binary installed at `/usr/local/bin/r0vm`, configured via `RISC0_SERVER_PATH=/usr/local/bin/r0vm`. This ensures guest zkVM programs execute without spawning errors during genesis transaction execution.
 
 ### Genesis Channel Initialization & First-Boot Behavior
