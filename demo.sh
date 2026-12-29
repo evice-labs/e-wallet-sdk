@@ -25,6 +25,17 @@ cd "$SCRIPT_DIR"
 SEQUENCER_URL="${LEZ_SEQUENCER_URL:-http://127.0.0.1:3040}"
 DEFAULT_GATE_ELF="$SCRIPT_DIR/programs/nft-gate-verifier/guest/target/riscv32im-risc0-zkvm-elf/release/nft-gate-verifier"
 GATE_ELF="${NFT_GATE_VERIFIER_ELF:-$DEFAULT_GATE_ELF}"
+case "$GATE_ELF" in
+    /*) ;;
+    *) GATE_ELF="$SCRIPT_DIR/$GATE_ELF" ;;
+esac
+if [ -n "${NFT_PROGRAM_ELF:-}" ]; then
+    case "$NFT_PROGRAM_ELF" in
+        /*) ;;
+        *) NFT_PROGRAM_ELF="$SCRIPT_DIR/$NFT_PROGRAM_ELF" ;;
+    esac
+    export NFT_PROGRAM_ELF
+fi
 
 TMP_DIRS=()
 SEQ_PID=""

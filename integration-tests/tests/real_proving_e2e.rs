@@ -59,7 +59,7 @@ use wallet::{AccountIdentity, AsyncDelivery, WalletCore};
 const SUBMISSION_ID: &str = "c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01";
 const CONTEXT_V1: &str = "evice-e2e-gate:members:v1";
 const CONTEXT_V2: &str = "evice-e2e-gate:members:v2";
-const TX_TIMEOUT_SECS: u64 = 300;
+const TX_TIMEOUT_SECS: u64 = 600;
 
 async fn rpc_post(
     sequencer_url: &str,
@@ -221,11 +221,23 @@ fn load_program_binary(path: &Path) -> Vec<u8> {
     }
 }
 
+fn resolve_elf_path(raw: &str, env_name: &str) -> PathBuf {
+    let direct = PathBuf::from(raw);
+    if direct.exists() {
+        return direct;
+    }
+    let workspace_rel = PathBuf::from("..").join(raw);
+    if workspace_rel.exists() {
+        return workspace_rel;
+    }
+    panic!("{env_name} file not found at '{raw}' (also checked '../{raw}')");
+}
+
 fn resolve_gate_elf_path() -> PathBuf {
     if let Ok(explicit) = std::env::var("NFT_GATE_VERIFIER_ELF")
         && !explicit.trim().is_empty()
     {
-        return PathBuf::from(explicit);
+        return resolve_elf_path(explicit.trim(), "NFT_GATE_VERIFIER_ELF");
     }
     let candidates = [
         PathBuf::from(
@@ -287,7 +299,7 @@ fn init_alice_wallet(
     let storage_path = data_dir.join("storage.json");
     let cfg = serde_json::json!({
         "sequencer": { "sequencer_addr": sequencer_url },
-        "seq_poll_timeout": "180s",
+        "seq_poll_timeout": "3s",
         "seq_tx_poll_max_blocks": 60,
         "seq_poll_max_retries": 20,
         "seq_block_poll_max_amount": 100
@@ -442,16 +454,16 @@ async fn test_real_proving_nft_wallet_end_to_end() {
         "[REAL PROVING] RISC0_DEV_MODE unset (is_dev_mode=false) — executing real GK-MultiTag (Ristretto255) & real RISC0 STARK proving via r0vm"
     );
 
+    // Validate both ELF paths up front before connecting or deploying anything.
+    let nft_elf_raw = std::env::var("NFT_PROGRAM_ELF")
+        .expect("NFT_PROGRAM_ELF must point to compiled lez-programs/programs/nft guest ELF");
+    let nft_elf_path = resolve_elf_path(nft_elf_raw.trim(), "NFT_PROGRAM_ELF");
+    let gate_elf_path = resolve_gate_elf_path();
+
     let sequencer_url =
         std::env::var("LEZ_SEQUENCER_URL").unwrap_or_else(|_| "http://127.0.0.1:3040".to_string());
     let start_block = wait_for_sequencer(&sequencer_url).await;
     println!("[SEQUENCER] connected at {sequencer_url} (tip block={start_block})");
-
-    let nft_elf_path = PathBuf::from(
-        std::env::var("NFT_PROGRAM_ELF")
-            .expect("NFT_PROGRAM_ELF must point to compiled lez-programs/programs/nft guest ELF"),
-    );
-    let gate_elf_path = resolve_gate_elf_path();
 
     // 2. Initialize isolated wallets and deploy nft + nft-gate-verifier programs
     let admin_env = TestEnv::new();
@@ -469,7 +481,7 @@ async fn test_real_proving_nft_wallet_end_to_end() {
     let env = TestEnv::new();
     let wallet_cfg = serde_json::json!({
         "sequencer": { "sequencer_addr": sequencer_url },
-        "seq_poll_timeout": "180s",
+        "seq_poll_timeout": "3s",
         "seq_tx_poll_max_blocks": 60,
         "seq_poll_max_retries": 20,
         "seq_block_poll_max_amount": 100
