@@ -553,11 +553,12 @@ async fn test_real_proving_nft_wallet_end_to_end() {
         uploaded_img.cid, uploaded_meta.cid
     );
 
+    // Resolve metadata + artwork via Logos Storage direct transport (works on single-node non-Mix daemons).
     let resolved_meta = engine
         .resolve_nft_metadata(
             &format!("logos://{}", uploaded_meta.cid),
             NftMetadataStandard::Simple,
-            true,
+            false,
         )
         .await
         .expect("resolve_nft_metadata");
@@ -578,6 +579,40 @@ async fn test_real_proving_nft_wallet_end_to_end() {
         .as_deref()
         .expect("cached artwork path must be populated");
     assert!(Path::new(img_local).exists(), "cached artwork missing");
+    println!("[STORAGE] direct fetch resolved metadata + artwork ({img_local})");
+
+    // Private accounts must request Mix transport with advertise=false and never silently downgrade to direct.
+    let private_mix_check = engine
+        .resolve_nft_metadata(
+            &format!("logos://{}", uploaded_img.cid),
+            NftMetadataStandard::Simple,
+            true,
+        )
+        .await
+        .expect("resolve private Logos Storage URI");
+    assert!(
+        private_mix_check.use_mix_transport,
+        "Private account fetch must enforce use_mix_transport=true"
+    );
+    assert!(
+        !private_mix_check.advertise,
+        "Private account fetch must disable DHT advertising (advertise=false)"
+    );
+    assert!(
+        private_mix_check.status == "resolved"
+            || private_mix_check.status == "cached"
+            || (private_mix_check.status == "fetch_failed"
+                && private_mix_check
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("Mix transport is not enabled"))),
+        "unexpected private Mix transport result: {:?}",
+        private_mix_check
+    );
+    println!(
+        "[PRIVACY] Private-account Logos Storage Mix check status={} (use_mix=true, advertise=false)",
+        private_mix_check.status
+    );
 
     let blocked = engine
         .resolve_nft_metadata(
