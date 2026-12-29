@@ -50,7 +50,20 @@ Observed directly via `lezreg --network testnet deploy` against live LEZ Testnet
 | **`RegisterThirdParty` (`testimonial-program`)** | `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak` (`HKtAFUqr...p9681`) | `29804` | `3fb23a83ee44e5b86d8d96f12f3ecbd44332aa752569603f3b22d8c21d821f89` | `261,647` | `392,471` | `2,104,912` (`0.002104912` LGO) | `1,466` B tx |
 | **`Update` rev 2 (`testimonial-program` IDL CID)** | `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak` (`HKtAFUqr...p9681`) | `34381` | `d1b5aae21bb75eeda868fe9b03c6df7dfba92bb64365a74e353c8bd3f4ac1754` | `100,639` | `150,959` | `810,992` (`0.000810992` LGO) | `734` B tx (`770` B canonical IDL) |
 
-Both entries use Logos Storage IDL CIDs computed via `lezreg --idl-cid local` (`zDvZRwzm2sDSvQQAuuGw5s3vzAuuiRmTEWLNLBezYXXmkZWxBDjh` for `idl/nft_gate_verifier.json`, `zDvZRwzmCZLdgB8qHhdYNCtLrGVkqjSnTxQbo8EEfrBpxB6uu9fB` for `idl/testimonial_program.json`). For `VerifyAndGate` live on-chain receipts (`gas_exec`, `gas_stor`, `fee_paid`), see the `Real Proving E2E` workflow output (`integration-tests/tests/real_proving_e2e.rs`).
+Both entries use Logos Storage IDL CIDs computed via `lezreg --idl-cid local` (`zDvZRwzm2sDSvQQAuuGw5s3vzAuuiRmTEWLNLBezYXXmkZWxBDjh` for `idl/nft_gate_verifier.json`, `zDvZRwzmCZLdgB8qHhdYNCtLrGVkqjSnTxQbo8EEfrBpxB6uu9fB` for `idl/testimonial_program.json`).
+
+### Live Standalone LEZ v0.4.1 E2E Receipts (`Real Proving E2E` CI Run `52537727121`)
+
+Measured directly via `getTransactionReceipt` against the standalone LEZ `v0.4.1` (`34782113`) sequencer in [CI run `52537727121`](https://github.com/evice-labs/e-wallet-sdk/actions/runs/52537727121) (`integration-tests/tests/real_proving_e2e.rs`):
+
+| Operation | Mode | `gas_exec` | `gas_stor` | `fee_base` (raw / LGO) | `refund` | Success |
+|---|---|---:|---:|---:|---:|---|
+| **`nft_pub_to_pub`** (`Public -> Public` copy transfer) | `RISC0_DEV_MODE` unset | `25,786` | `538` | `210,592` (`0.000210592` LGO) | `51,576` | `true` |
+| **`InitializeGate`** (`nft-gate-verifier`, 4-member ring) | `RISC0_DEV_MODE` unset | `168,216` | `891` | `1,352,856` (`0.001352856` LGO) | `336,432` | `true` |
+| **`VerifyAndGate`** (real `GK-MultiTag` proof, `r0vm 3.1.0`) | `RISC0_DEV_MODE` unset | `3,725,327` (`37.25%` of `10M`) | `1,275` | `29,812,816` (`0.029812816` LGO) | `7,450,656` | `true` |
+| **`nft_priv_to_priv`** (`Private -> Private` shielded transfer) | `RISC0_DEV_MODE=1` | `409,764` | `237,367` | `5,177,048` (`0.005177048` LGO) | `3,235,655` | `true` |
+
+`Standalone LEZ Real-Proving E2E & Demo` completed in `55.73s` (test runtime), verifying live `logos-storage-nim v0.5.3` upload/direct-fetch/Mix-policy enforcement, private centralized HTTP blocking, `ProofOnly` isolation, on-chain `REPLAY_DETECTED` rejection, and the off-chain negative matrix (`REPLAY_DETECTED`, `CONTEXT_MISMATCH`, `PROOF_EXPIRED`, `PROOF_SUPERSEDED`). `Shielded Private NFT Transfer E2E` completed in `48.01s` (test runtime), verifying `Public -> Private` and `Private -> Private` shielded NFT transfers (using `RISC0_DEV_MODE=1` in PR CI, matching upstream LEZ's CI split).
 
 ## 4. Cross-Target Equivalence Verification Matrix (`Native` vs `RISC0 Guest`)
 
