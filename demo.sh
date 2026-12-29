@@ -154,7 +154,7 @@ if [ "$CAN_RUN_LIVE" -eq 1 ]; then
     echo "Executing real-proving end-to-end suite against $SEQUENCER_URL (RISC0_DEV_MODE unset)..."
     export LEZ_SEQUENCER_URL="$SEQUENCER_URL"
     export NFT_GATE_VERIFIER_ELF="$GATE_ELF"
-    env -u RISC0_DEV_MODE cargo test -p integration-tests --test real_proving_e2e -- --ignored --nocapture
+    env -u RISC0_DEV_MODE cargo test -p integration-tests --test real_proving_e2e test_real_proving_nft_wallet_end_to_end -- --ignored --nocapture
     echo ""
     echo "[DEMO COMPLETE — REAL PROVING E2E VERIFIED!]"
 else

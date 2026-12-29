@@ -625,7 +625,7 @@ async fn test_real_proving_nft_wallet_end_to_end() {
     assert_eq!(blocked.status, "centralized_blocked_private");
     println!("[PRIVACY] Private-account centralized HTTP fetch blocked cleanly");
 
-    // 4. Create accounts, fund them, create NFT collection, public & private transfers (REAL STARK!)
+    // 4. Create accounts, fund them via PublicForeign, create NFT collection & Public -> Public transfer
     let pub_owner = engine
         .create_account_public(Some("NftOwner".into()))
         .await
@@ -642,11 +642,7 @@ async fn test_real_proving_nft_wallet_end_to_end() {
         .create_account_private(Some("PrivAlice".into()))
         .await
         .expect("priv_alice");
-    let priv_bob = engine
-        .create_account_private(Some("PrivBob".into()))
-        .await
-        .expect("priv_bob");
-    // Connect internal session after account creation so it receives grants for all 5 accounts.
+    // Connect internal session after account creation so it receives grants for all 4 accounts.
     let internal_session = engine
         .connect("internal_wallet_ui".to_string(), 1)
         .await
@@ -683,36 +679,12 @@ async fn test_real_proving_nft_wallet_end_to_end() {
         confirm_wallet_tx(&engine, tx, label).await;
     }
 
-    // Shield native funds from pub_owner into priv_alice and priv_bob (real RISC0 STARK proofs!)
-    for (target_priv, label) in [
-        (priv_alice, "shield_to_priv_alice"),
-        (priv_bob, "shield_to_priv_bob"),
-    ] {
-        let t0 = Instant::now();
-        let req = engine
-            .propose_native_transfer(
-                &internal_session,
-                pub_owner,
-                format!("Private/{target_priv}"),
-                100_000_000_000u128,
-                Some(AccountPrivacy::Public),
-            )
-            .await
-            .expect("propose shield");
-        let tx_hex = wait_for_submitted_tx(&engine, &req, label).await;
-        let blk = wait_for_confirmed_tx(&engine, &tx_hex, label).await;
-        println!(
-            "[REAL STARK] {label} tx={tx_hex} block={blk} elapsed={:.2}s",
-            t0.elapsed().as_secs_f64()
-        );
-    }
-
     engine
         .register_nft_program(nft_program_id)
         .await
         .expect("register_nft_program");
 
-    // Create NFT Definition + Master owned by admin_wallet, then print copies to pub_copy_holder & priv_alice
+    // Create NFT Definition + Master owned by admin_wallet, then print Copy #1 to pub_copy_holder.
     let definition_id = admin_wallet.create_new_account_public(None).0;
     let master_id = admin_wallet.create_new_account_public(None).0;
     admin_wallet.store_persistent_data().unwrap();
@@ -743,7 +715,8 @@ async fn test_real_proving_nft_wallet_end_to_end() {
     let def_blk = confirm_wallet_tx(&engine, def_tx, "nft_new_definition").await;
     println!("[NFT] NewDefinition confirmed block={def_blk} definition_id={definition_id}");
 
-    // Initialize holdings on pub_copy_holder, pub_recipient, priv_alice, priv_bob via SdkEngine
+    // Initialize public holdings via SdkEngine (private shielded NFT transfers run in
+    // `test_private_nft_transfer_end_to_end` matching upstream LEZ's CI split).
     for (acc, privacy, label) in [
         (
             pub_copy_holder,
@@ -755,12 +728,6 @@ async fn test_real_proving_nft_wallet_end_to_end() {
             AccountPrivacy::Public,
             "init_holding_pub_recipient",
         ),
-        (
-            priv_alice,
-            AccountPrivacy::Private,
-            "init_holding_priv_alice",
-        ),
-        (priv_bob, AccountPrivacy::Private, "init_holding_priv_bob"),
     ] {
         let t0 = Instant::now();
         let req = engine
@@ -851,63 +818,6 @@ async fn test_real_proving_nft_wallet_end_to_end() {
             .iter()
             .any(|n| n.holding_account_id == pub_copy_holder && n.definition_id == definition_id),
         "pub_copy_holder must no longer own Copy #1"
-    );
-
-    // Public -> Private NFT Transfer (Copy #1: pub_recipient -> priv_alice)
-    let req_shield_nft = engine
-        .propose_nft_transfer(
-            &internal_session,
-            pub_recipient,
-            format!("Private/{priv_alice}"),
-            Some(nft_program_id),
-            Some(definition_id),
-            Some(AccountPrivacy::Public),
-        )
-        .await
-        .expect("propose Public -> Private NFT transfer");
-    let tx_shield_nft = wait_for_submitted_tx(&engine, &req_shield_nft, "nft_pub_to_priv").await;
-    let blk_shield_nft = wait_for_confirmed_tx(&engine, &tx_shield_nft, "nft_pub_to_priv").await;
-    println!("[NFT] Public -> Private transfer confirmed block={blk_shield_nft}");
-
-    // Private -> Private Shielded NFT Transfer (Copy #1: priv_alice -> priv_bob) — REAL RISC0 STARK!
-    let t_priv_nft = Instant::now();
-    let req_priv_xfer = engine
-        .propose_nft_transfer(
-            &internal_session,
-            priv_alice,
-            format!("Private/{priv_bob}"),
-            Some(nft_program_id),
-            Some(definition_id),
-            Some(AccountPrivacy::Private),
-        )
-        .await
-        .expect("propose Private -> Private NFT transfer");
-    let tx_priv_xfer = wait_for_submitted_tx(&engine, &req_priv_xfer, "nft_priv_to_priv").await;
-    let blk_priv_xfer = wait_for_confirmed_tx(&engine, &tx_priv_xfer, "nft_priv_to_priv").await;
-    log_receipt(&sequencer_url, "nft_priv_to_priv", &tx_priv_xfer).await;
-    println!(
-        "[REAL STARK] Private -> Private NFT transfer confirmed block={blk_priv_xfer} elapsed={:.2}s",
-        t_priv_nft.elapsed().as_secs_f64()
-    );
-
-    let nfts_after_priv = engine
-        .list_all_nfts(None, false)
-        .await
-        .expect("list_all_nfts");
-    assert!(
-        nfts_after_priv.iter().any(|n| {
-            n.holding_account_id == priv_bob
-                && n.definition_id == definition_id
-                && n.privacy == AccountPrivacy::Private
-                && matches!(n.holding_kind, NftHoldingKind::Copy { owned: true })
-        }),
-        "priv_bob must own shielded Copy #1 after Private -> Private transfer"
-    );
-    assert!(
-        !nfts_after_priv
-            .iter()
-            .any(|n| n.holding_account_id == priv_alice && n.definition_id == definition_id),
-        "priv_alice must no longer own Copy #1"
     );
 
     let collections = engine
@@ -1031,13 +941,7 @@ async fn test_real_proving_nft_wallet_end_to_end() {
         wait_for_proof_ready(&engine, &proof_req, "dapp_request_membership_proof").await;
 
     // Ensure zero wallet identifiers leaked into the proof payload
-    for secret_addr in [
-        pub_owner,
-        pub_copy_holder,
-        pub_recipient,
-        priv_alice,
-        priv_bob,
-    ] {
+    for secret_addr in [pub_owner, pub_copy_holder, pub_recipient, priv_alice] {
         assert!(
             !proof_json.contains(&secret_addr.to_string()),
             "wallet account {secret_addr} leaked into proof payload!"
@@ -1228,4 +1132,269 @@ async fn test_real_proving_nft_wallet_end_to_end() {
     println!(
         "[OFFCHAIN] REPLAY_DETECTED, CONTEXT_MISMATCH, PROOF_EXPIRED, PROOF_SUPERSEDED all PASS"
     );
+}
+
+/// Shielded NFT transfer integration test (`Public -> Private` and `Private -> Private`)
+/// against a live standalone LEZ v0.4.1 sequencer.
+///
+/// Mirrors upstream LEZ CI (`ci.yml` + `valid-proof-test.yml`): a single real RISC0 STARK proof
+/// for `PrivacyPreservingTransaction` takes ~45–60 min on a standard CPU-only CI runner, so PR CI
+/// runs this test with `RISC0_DEV_MODE=1` while real STARK proving can be exercised on GPU/nightly
+/// hosts by leaving `RISC0_DEV_MODE` unset.
+#[tokio::test]
+#[ignore = "requires running standalone LEZ v0.4.1 sequencer (RISC0_DEV_MODE=1 for PR CI)"]
+async fn test_private_nft_transfer_end_to_end() {
+    let nft_elf_raw = std::env::var("NFT_PROGRAM_ELF")
+        .expect("NFT_PROGRAM_ELF must point to compiled lez-programs/programs/nft guest ELF");
+    let nft_elf_path = resolve_elf_path(nft_elf_raw.trim(), "NFT_PROGRAM_ELF");
+
+    let sequencer_url =
+        std::env::var("LEZ_SEQUENCER_URL").unwrap_or_else(|_| "http://127.0.0.1:3040".to_string());
+    let start_block = wait_for_sequencer(&sequencer_url).await;
+    let dev_mode = risc0_zkvm::ProverOpts::default().dev_mode();
+    println!(
+        "[PRIVATE NFT E2E] connected at {sequencer_url} (tip block={start_block}, dev_mode={dev_mode})"
+    );
+
+    let admin_env = TestEnv::new();
+    let (mut admin_wallet, alice_id) = init_alice_wallet(&admin_env.data_dir, &sequencer_url);
+    let nft_program_id =
+        deploy_program(&mut admin_wallet, &nft_elf_path, alice_id, "nft_program").await;
+
+    let env = TestEnv::new();
+    let wallet_cfg = serde_json::json!({
+        "sequencer": { "sequencer_addr": sequencer_url },
+        "seq_poll_timeout": "3s",
+        "seq_tx_poll_max_blocks": 60,
+        "seq_poll_max_retries": 20,
+        "seq_block_poll_max_amount": 100
+    });
+    std::fs::write(
+        env.data_dir.join("wallet_config.json"),
+        serde_json::to_string_pretty(&wallet_cfg).unwrap(),
+    )
+    .expect("write wallet_config.json");
+
+    let handler = Arc::new(MockApprovalHandler::new(ApprovalDecision::Approve));
+    let engine =
+        SdkEngine::open_or_init(env.data_dir.clone(), "private_nft_pass", handler).expect("init");
+    let _mnemonic = engine
+        .create_wallet("private_nft_pass")
+        .await
+        .expect("create_wallet");
+
+    let pub_owner = engine
+        .create_account_public(Some("NftOwner".into()))
+        .await
+        .expect("pub_owner");
+    let pub_recipient = engine
+        .create_account_public(Some("RecipientPub".into()))
+        .await
+        .expect("pub_recipient");
+    let priv_alice = engine
+        .create_account_private(Some("PrivAlice".into()))
+        .await
+        .expect("priv_alice");
+    let priv_bob = engine
+        .create_account_private(Some("PrivBob".into()))
+        .await
+        .expect("priv_bob");
+    let internal_session = engine
+        .connect("internal_wallet_ui".to_string(), 1)
+        .await
+        .expect("connect internal_wallet_ui");
+
+    // Fund public accounts via PublicForeign admission.
+    let accounts_snapshot = engine.list_all_accounts().await.expect("list_all_accounts");
+    for (recipient, amount, label) in [
+        (pub_owner, 500_000_000_000u128, "fund_pub_owner"),
+        (pub_recipient, 100_000_000_000u128, "fund_pub_recipient"),
+    ] {
+        let pk_hex = accounts_snapshot
+            .iter()
+            .find(|a| a.account_id == recipient)
+            .and_then(|a| a.public_key.as_deref())
+            .unwrap_or_else(|| panic!("missing initial public_key for {label}"));
+        let initial_key = pk_hex
+            .parse::<lee_core::signing_key::SigningKeyState>()
+            .unwrap_or_else(|e| panic!("invalid initial_key for {label}: {e}"));
+        let recipient_id = AccountIdentity::public_foreign(initial_key)
+            .unwrap_or_else(|| panic!("public_foreign failed for {label}"));
+        let facade =
+            wallet::program_facades::native_token_transfer::NativeTokenTransfer(&admin_wallet);
+        let (tx, _) = facade
+            .transfer(
+                AccountIdentity::Public(alice_id),
+                recipient_id,
+                amount,
+                wallet::program_facades::CreditDelivery::Automatic,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{label} failed: {e:?}"));
+        confirm_wallet_tx(&engine, tx, label).await;
+    }
+
+    // Shield native LGO into priv_alice and priv_bob so they can pay private tx fees.
+    for (target_priv, label) in [
+        (priv_alice, "shield_to_priv_alice"),
+        (priv_bob, "shield_to_priv_bob"),
+    ] {
+        let t0 = Instant::now();
+        let req = engine
+            .propose_native_transfer(
+                &internal_session,
+                pub_owner,
+                format!("Private/{target_priv}"),
+                100_000_000_000u128,
+                Some(AccountPrivacy::Public),
+            )
+            .await
+            .expect("propose shield");
+        let tx_hex = wait_for_submitted_tx(&engine, &req, label).await;
+        let blk = wait_for_confirmed_tx(&engine, &tx_hex, label).await;
+        println!(
+            "[SHIELD] {label} tx={tx_hex} block={blk} elapsed={:.2}s",
+            t0.elapsed().as_secs_f64()
+        );
+    }
+
+    engine
+        .register_nft_program(nft_program_id)
+        .await
+        .expect("register_nft_program");
+
+    let definition_id = admin_wallet.create_new_account_public(None).0;
+    let master_id = admin_wallet.create_new_account_public(None).0;
+    admin_wallet.store_persistent_data().unwrap();
+
+    let new_def_calldata = borsh::to_vec(&NftMessage::NewDefinition {
+        name: "Evice Shielded NFT".to_string(),
+        printable_supply: 2,
+        metadata: NftMetadata {
+            standard: MetadataStandard::Simple,
+            uri: "logos://shielded-e2e".to_string(),
+            creators: "Evice Labs".to_string(),
+        },
+        master: master_id,
+    })
+    .unwrap();
+    let def_tx = admin_wallet
+        .send_pub_tx_paid_by(
+            vec![
+                AccountIdentity::Public(definition_id).select_program_actor_state(nft_program_id),
+                AccountIdentity::Public(master_id).select_program_actor_state(nft_program_id),
+            ],
+            0,
+            new_def_calldata,
+            Some(alice_id),
+        )
+        .await
+        .expect("NewDefinition failed");
+    confirm_wallet_tx(&engine, def_tx, "nft_new_definition").await;
+
+    for (acc, privacy, label) in [
+        (
+            pub_recipient,
+            AccountPrivacy::Public,
+            "init_holding_pub_recipient",
+        ),
+        (
+            priv_alice,
+            AccountPrivacy::Private,
+            "init_holding_priv_alice",
+        ),
+        (priv_bob, AccountPrivacy::Private, "init_holding_priv_bob"),
+    ] {
+        let t0 = Instant::now();
+        let req = engine
+            .propose_nft_initialize_holding(
+                &internal_session,
+                acc,
+                definition_id,
+                Some(nft_program_id),
+                Some(privacy),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{label} propose failed: {e:?}"));
+        let tx_hex = wait_for_submitted_tx(&engine, &req, label).await;
+        let blk = wait_for_confirmed_tx(&engine, &tx_hex, label).await;
+        println!(
+            "[NFT] {label} block={blk} elapsed={:.2}s",
+            t0.elapsed().as_secs_f64()
+        );
+    }
+
+    let print_tx = admin_wallet
+        .send_pub_tx_paid_by(
+            vec![
+                AccountIdentity::Public(master_id).select_program_actor_state(nft_program_id),
+                AccountIdentity::PublicNoSign(pub_recipient)
+                    .select_program_actor_state(nft_program_id)
+                    .without_authorization(),
+            ],
+            0,
+            borsh::to_vec(&NftMessage::PrintNft { to: pub_recipient }).unwrap(),
+            Some(alice_id),
+        )
+        .await
+        .expect("PrintNft to pub_recipient failed");
+    confirm_wallet_tx(&engine, print_tx, "nft_print_copy_pub").await;
+
+    // Public -> Private NFT transfer (pub_recipient -> priv_alice).
+    let req_shield_nft = engine
+        .propose_nft_transfer(
+            &internal_session,
+            pub_recipient,
+            format!("Private/{priv_alice}"),
+            Some(nft_program_id),
+            Some(definition_id),
+            Some(AccountPrivacy::Public),
+        )
+        .await
+        .expect("propose Public -> Private NFT transfer");
+    let tx_shield_nft = wait_for_submitted_tx(&engine, &req_shield_nft, "nft_pub_to_priv").await;
+    let blk_shield_nft = wait_for_confirmed_tx(&engine, &tx_shield_nft, "nft_pub_to_priv").await;
+    println!("[NFT] Public -> Private transfer confirmed block={blk_shield_nft}");
+
+    // Private -> Private shielded NFT transfer (priv_alice -> priv_bob).
+    let t_priv_nft = Instant::now();
+    let req_priv_xfer = engine
+        .propose_nft_transfer(
+            &internal_session,
+            priv_alice,
+            format!("Private/{priv_bob}"),
+            Some(nft_program_id),
+            Some(definition_id),
+            Some(AccountPrivacy::Private),
+        )
+        .await
+        .expect("propose Private -> Private NFT transfer");
+    let tx_priv_xfer = wait_for_submitted_tx(&engine, &req_priv_xfer, "nft_priv_to_priv").await;
+    let blk_priv_xfer = wait_for_confirmed_tx(&engine, &tx_priv_xfer, "nft_priv_to_priv").await;
+    log_receipt(&sequencer_url, "nft_priv_to_priv", &tx_priv_xfer).await;
+    println!(
+        "[NFT] Private -> Private transfer confirmed block={blk_priv_xfer} elapsed={:.2}s",
+        t_priv_nft.elapsed().as_secs_f64()
+    );
+
+    let nfts_after_priv = engine
+        .list_all_nfts(None, false)
+        .await
+        .expect("list_all_nfts");
+    assert!(
+        nfts_after_priv.iter().any(|n| {
+            n.holding_account_id == priv_bob
+                && n.definition_id == definition_id
+                && n.privacy == AccountPrivacy::Private
+                && matches!(n.holding_kind, NftHoldingKind::Copy { owned: true })
+        }),
+        "priv_bob must own shielded Copy #1 after Private -> Private transfer"
+    );
+    assert!(
+        !nfts_after_priv
+            .iter()
+            .any(|n| n.holding_account_id == priv_alice && n.definition_id == definition_id),
+        "priv_alice must no longer own Copy #1"
+    );
+    println!("[PRIVATE NFT E2E] Public -> Private & Private -> Private transfers PASS");
 }
