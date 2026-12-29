@@ -7,7 +7,7 @@
 | Component | Identifier / Pin | Notes |
 |---|---|---|
 | **NFT Program (`nft_core`)** | `DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w` | Canonical LEZ `nft_core` program on Testnet 0.4 |
-| **On-Chain Gate Verifier (`nft-gate-verifier`)** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | Deployed & registered via `lez-program-registry` (block `29791`, `idl status: ok`) |
+| **On-Chain Gate Verifier (`nft-gate-verifier`)** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | Deployed & registered via `lez-program-registry` (deploy block `29791`, rev 2 block `34378`, IDL CID `zDvZRwzm2sDSvQQAuuGw5s3vzAuuiRmTEWLNLBezYXXmkZWxBDjh`) |
 | **LEZ Program Registry (`lezreg`)** | `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` | Default source verification registry for `LezRegVerifier` |
 | **WallezKit (`e-wallet-kit`)** | `github:evice-labs/e-wallet-kit/v4.0.0` | QML drop-in `Provider`, `ConnectModal`, `ConnectButton` |
 | **Wallez Core (`e-wallet-core`)** | `github:evice-labs/e-wallet-core/v0.5.0` | Universal Basecamp Core Module (`78` C-ABI exports) |

@@ -46,9 +46,11 @@ Observed directly via `lezreg --network testnet deploy` against live LEZ Testnet
 | Operation | Program / Entry | Block | Tx Hash | Simulated Cycles | Gas Limit | Fee Paid (raw / LGO) | Size / Segments |
 |---|---|---:|---|---:|---:|---:|---|
 | **`DeployAndRegister` (`nft-gate-verifier`)** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | `29791` | `35fc972e06e7461a5bf3bbee222e0ed85208db4ade14b54c80416748cdd259f6` | `483,824` | `725,736` | `3,884,624` (`0.003884624` LGO) | `301,496` B (`3` segs, `1,753` B tx) |
+| **`Update` rev 2 (`nft-gate-verifier` IDL CID)** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | `34378` | `ddc706c978d2d37053a4ceded344ffb3faf45039eb159c594dc1a2c92d7b2500` | `99,096` | `148,644` | `798,648` (`0.000798648` LGO) | `734` B tx (`3,419` B canonical IDL) |
 | **`RegisterThirdParty` (`testimonial-program`)** | `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak` (`HKtAFUqr...p9681`) | `29804` | `3fb23a83ee44e5b86d8d96f12f3ecbd44332aa752569603f3b22d8c21d821f89` | `261,647` | `392,471` | `2,104,912` (`0.002104912` LGO) | `1,466` B tx |
+| **`Update` rev 2 (`testimonial-program` IDL CID)** | `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak` (`HKtAFUqr...p9681`) | `34381` | `d1b5aae21bb75eeda868fe9b03c6df7dfba92bb64365a74e353c8bd3f4ac1754` | `100,639` | `150,959` | `810,992` (`0.000810992` LGO) | `734` B tx (`770` B canonical IDL) |
 
-Both entries resolve with `idl status: ok` via `lezreg --network testnet show`. For `VerifyAndGate` live on-chain receipts (`gas_exec`, `gas_stor`, `fee_paid`), see the `Real Proving E2E` workflow output (`integration-tests/tests/real_proving_e2e.rs`).
+Both entries use Logos Storage IDL CIDs computed via `lezreg --idl-cid local` (`zDvZRwzm2sDSvQQAuuGw5s3vzAuuiRmTEWLNLBezYXXmkZWxBDjh` for `idl/nft_gate_verifier.json`, `zDvZRwzmCZLdgB8qHhdYNCtLrGVkqjSnTxQbo8EEfrBpxB6uu9fB` for `idl/testimonial_program.json`). For `VerifyAndGate` live on-chain receipts (`gas_exec`, `gas_stor`, `fee_paid`), see the `Real Proving E2E` workflow output (`integration-tests/tests/real_proving_e2e.rs`).
 
 ## 4. Cross-Target Equivalence Verification Matrix (`Native` vs `RISC0 Guest`)
 

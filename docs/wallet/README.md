@@ -20,7 +20,7 @@ For cross-domain technical design and unified API contracts, see the global docu
 | **Logos Name Service (`.lez`)** | `crates/sdk-engine/src/resolve/lns.rs` | Clean-room implementation of LNS (`[a-z0-9-]{1,32}`, Argon2id `"logos-names/v5"`, on-chain PDA lookup, AES-256-GCM sealed `Profile` decryption, 5-minute TTL cache cleared on lock). |
 | **Identity Accountability** | `crates/sdk-engine/src/identity/` | Master identity commitment (`lez/identity/v1/secret`), cross-dApp unlinkable scoped nullifiers, BIP-340 Schnorr attestations (`k256::schnorr`), and Two-Tier Shamir Secret Sharing over GF(2^8) with `ZeroizeOnDrop`. |
 | **EmPoWer PoW & L1 → LEZ Bridge** | `crates/sdk-engine/src/api/` | Host-side mining controls (`PUT /pow/mining/{start,stop}`, `GET /pow/status`), UTXO fee-reserve checks, `POST /channel/deposit`, and deterministic receipt-PDA settlement polling (`get_bridge_deposit_status`). |
-| **On-Chain Testimonials & Auditing** | `programs/testimonial-program/`, `tools/dispatcher/`, `crates/evidence-tool/` | zkVM testimonial program deployed on Testnet 0.4 at `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak` (registry entry `HKtAFUqrftDZQmuVPqZVQeAsWQCnYMNWVZ3tbJLp9681`, block `29804`, `idl status: ok`), attributed to `submissions.json#wallet`. |
+| **On-Chain Testimonials & Auditing** | `programs/testimonial-program/`, `tools/dispatcher/`, `crates/evidence-tool/` | zkVM testimonial program deployed on Testnet 0.4 at `Public/4VCQdNTLDSuex6EyVW7zGDo6EKN6C2FdA9wbYVWLWXak` (registry entry `HKtAFUqrftDZQmuVPqZVQeAsWQCnYMNWVZ3tbJLp9681`, rev 2 block `34381`, IDL CID `zDvZRwzmCZLdgB8qHhdYNCtLrGVkqjSnTxQbo8EEfrBpxB6uu9fB`), attributed to `submissions.json#wallet`. |
 
 ## Quick Commands (`evice-wallet` CLI)
 

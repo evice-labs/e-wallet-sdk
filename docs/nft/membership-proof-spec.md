@@ -131,5 +131,5 @@ Assets with disabled, blocked, oversized, missing, or corrupt metadata always re
 | Program | Account ID | Notes |
 |---|---|---|
 | **`nft_core`** | `DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w` | Deployed LEZ NFT program |
-| **`nft-gate-verifier`** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | Deployed & registered via `DeployAndRegister` (block `29791`, `idl status: ok`) |
+| **`nft-gate-verifier`** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | Deployed & registered via `DeployAndRegister` (block `29791`), rev 2 IDL CID `zDvZRwzm2sDSvQQAuuGw5s3vzAuuiRmTEWLNLBezYXXmkZWxBDjh` (block `34378`) |
 | **`lez-program-registry`** | `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` | Default source verification registry (`LezRegVerifier`) |
