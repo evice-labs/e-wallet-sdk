@@ -1,0 +1,283 @@
+name: Real Proving E2E
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
+  pull_request:
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  LEZ_TAG: v0.4.1
+  LEZ_COMMIT: "34782113"
+  LEZ_PROGRAMS_REV: "06c539b599dccde382947aaa22b3ae21274283b4"
+  STORAGE_ZIP: logos-storage-linux-amd64-v0.5.3.zip
+  STORAGE_SHA256: 1086fae4f283cab882f133abe4d5a88cfae8d61edba9f0094c7f75b368ec9d56
+  SEQUENCER_RPC: http://127.0.0.1:3040
+  STORAGE_API: http://127.0.0.1:8090
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-proving-e2e:
+    name: Standalone LEZ Real-Proving E2E & Demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libpcsclite-dev pkg-config libssl-dev clang cmake ninja-build unzip
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Install RISC0 toolchain (rzup)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          curl -L https://risczero.com/install | bash
+          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.risc0/bin:$PATH"
+          rzup install cargo-risczero 3.1.0
+          rzup install r0vm 3.1.0
+          rzup install rust
+          R0VM_BIN="$(command -v r0vm || find "$HOME/.risc0" -name r0vm -type f | head -n 1)"
+          test -n "$R0VM_BIN"
+          sudo cp "$R0VM_BIN" /usr/local/bin/r0vm
+
+      - name: Restore cached standalone sequencer (${{ env.LEZ_COMMIT }})
+        id: seqcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/lez-seq
+          key: lez-seq-standalone-${{ env.LEZ_COMMIT }}
+
+      - name: Build standalone sequencer_service (${{ env.LEZ_TAG }})
+        if: steps.seqcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet --depth 1 --branch "$LEZ_TAG" https://github.com/logos-blockchain/logos-execution-zone.git "$RUNNER_TEMP/lez"
+          test "$(git -C "$RUNNER_TEMP/lez" rev-parse --short=8 HEAD)" = "$LEZ_COMMIT"
+          (cd "$RUNNER_TEMP/lez" && cargo build --release --features standalone -p sequencer_service --bin sequencer_service)
+          mkdir -p ~/lez-seq
+          cp "$RUNNER_TEMP/lez/target/release/sequencer_service" ~/lez-seq/
+          rm -rf "$RUNNER_TEMP/lez"
+
+      - name: Save standalone sequencer cache
+        if: steps.seqcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/lez-seq
+          key: lez-seq-standalone-${{ env.LEZ_COMMIT }}
+
+      - name: Restore cached nft_program guest ELF
+        id: nftcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/lez-nft-elf
+          key: lez-programs-nft-elf-${{ env.LEZ_PROGRAMS_REV }}
+
+      - name: Build nft_program guest ELF
+        if: steps.nftcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet https://github.com/logos-blockchain/lez-programs.git "$RUNNER_TEMP/lez-programs"
+          git -C "$RUNNER_TEMP/lez-programs" checkout --quiet "$LEZ_PROGRAMS_REV"
+          (cd "$RUNNER_TEMP/lez-programs/programs/nft/methods/guest" && \
+            RUSTFLAGS='-C passes=lower-atomic -C link-arg=-Ttext=0x00200800 -C link-arg=--fatal-warnings -C panic=abort --cfg getrandom_backend="custom"' \
+            cargo +risc0 build --release --target riscv32im-risc0-zkvm-elf)
+          mkdir -p ~/lez-nft-elf
+          cp "$RUNNER_TEMP/lez-programs/programs/nft/methods/guest/target/riscv32im-risc0-zkvm-elf/release/nft" ~/lez-nft-elf/nft
+          rm -rf "$RUNNER_TEMP/lez-programs"
+
+      - name: Save nft_program guest ELF cache
+        if: steps.nftcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/lez-nft-elf
+          key: lez-programs-nft-elf-${{ env.LEZ_PROGRAMS_REV }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build nft-gate-verifier guest ELF
+        run: |
+          (cd programs/nft-gate-verifier/guest && cargo +risc0 build --release)
+
+      - name: Start standalone LEZ sequencer (real proving enabled)
+        env:
+          RISC0_SERVER_PATH: /usr/local/bin/r0vm
+        run: |
+          unset RISC0_DEV_MODE
+          mkdir -p "$RUNNER_TEMP/seq"
+          ~/lez-seq/sequencer_service setup "$RUNNER_TEMP/seq/data" \
+            --config dev-env/sequencer_config.json \
+            --funding-public-key 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26 \
+            --create-channel
+          RUST_LOG=warn nohup ~/lez-seq/sequencer_service start "$RUNNER_TEMP/seq/data" \
+            --rpc-listen-address 127.0.0.1:3040 > "$RUNNER_TEMP/seq.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf -X POST "$SEQUENCER_RPC" -H "Content-Type: application/json" \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getLastBlockId","params":[]}' && break
+            sleep 2
+          done
+          echo
+
+      - name: Start Logos Storage node (v0.5.3, pinned SHA-256)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o "$STORAGE_ZIP" "https://github.com/logos-storage/logos-storage-nim/releases/download/v0.5.3/$STORAGE_ZIP"
+          echo "$STORAGE_SHA256  $STORAGE_ZIP" | sha256sum -c -
+          unzip -q "$STORAGE_ZIP" && mv logos-storage-linux-amd64-v0.5.3 storage && chmod +x storage
+          mkdir -p st-a && chmod 700 st-a
+          nohup ./storage --data-dir=st-a --api-port=8090 --listen-port=8070 --nat=extip:127.0.0.1 --block-ttl=86400 --no-bootstrap-node > st-a.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf "$STORAGE_API/api/storage/v1/debug/info" >/dev/null && exit 0
+            sleep 1
+          done
+          echo "Logos Storage node failed to start"
+          cat st-a.log
+          exit 1
+
+      - name: Run reproducible demo.sh with real proving against live sequencer & storage
+        env:
+          DEMO_REQUIRE_LIVE_SEQUENCER: "1"
+          REQUIRE_REAL_LOGOS_STORAGE: "1"
+          LEZ_SEQUENCER_URL: ${{ env.SEQUENCER_RPC }}
+          LOGOS_STORAGE_API_URL: ${{ env.STORAGE_API }}
+          RISC0_SERVER_PATH: /usr/local/bin/r0vm
+        run: |
+          unset RISC0_DEV_MODE
+          export NFT_PROGRAM_ELF="$HOME/lez-nft-elf/nft"
+          export NFT_GATE_VERIFIER_ELF="$PWD/programs/nft-gate-verifier/guest/target/riscv32im-risc0-zkvm-elf/release/nft-gate-verifier"
+          chmod +x demo.sh
+          bash -n demo.sh
+          ./demo.sh
+
+      - name: Verify cross-target equivalence suite (Native vs real RISC0 guest)
+        run: |
+          unset RISC0_DEV_MODE
+          cargo run --release -p nft-membership-prover --bin membership_bench -- \
+            programs/nft-gate-verifier/guest/target/riscv32im-risc0-zkvm-elf/release/nft-gate-verifier
+
+      - name: Dump service logs on exit
+        if: always()
+        run: |
+          echo "=== Sequencer log tail ==="
+          tail -n 60 "$RUNNER_TEMP/seq.log" || true
+          echo "=== Logos Storage log tail ==="
+          tail -n 40 "$RUNNER_TEMP/st-a.log" || true
+
+  private-nft-transfer-e2e:
+    name: Shielded Private NFT Transfer E2E (LEZ v0.4.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libpcsclite-dev pkg-config libssl-dev clang cmake ninja-build
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install RISC0 toolchain (rzup)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          curl -L https://risczero.com/install | bash
+          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.risc0/bin:$PATH"
+          rzup install cargo-risczero 3.1.0
+          rzup install r0vm 3.1.0
+          rzup install rust
+          R0VM_BIN="$(command -v r0vm || find "$HOME/.risc0" -name r0vm -type f | head -n 1)"
+          test -n "$R0VM_BIN"
+          sudo cp "$R0VM_BIN" /usr/local/bin/r0vm
+
+      - name: Restore cached standalone sequencer (${{ env.LEZ_COMMIT }})
+        id: seqcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/lez-seq
+          key: lez-seq-standalone-${{ env.LEZ_COMMIT }}
+
+      - name: Build standalone sequencer_service (${{ env.LEZ_TAG }})
+        if: steps.seqcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet --depth 1 --branch "$LEZ_TAG" https://github.com/logos-blockchain/logos-execution-zone.git "$RUNNER_TEMP/lez"
+          test "$(git -C "$RUNNER_TEMP/lez" rev-parse --short=8 HEAD)" = "$LEZ_COMMIT"
+          (cd "$RUNNER_TEMP/lez" && cargo build --release --features standalone -p sequencer_service --bin sequencer_service)
+          mkdir -p ~/lez-seq
+          cp "$RUNNER_TEMP/lez/target/release/sequencer_service" ~/lez-seq/
+          rm -rf "$RUNNER_TEMP/lez"
+
+      - name: Save standalone sequencer cache
+        if: steps.seqcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/lez-seq
+          key: lez-seq-standalone-${{ env.LEZ_COMMIT }}
+
+      - name: Restore cached nft_program guest ELF
+        id: nftcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/lez-nft-elf
+          key: lez-programs-nft-elf-${{ env.LEZ_PROGRAMS_REV }}
+
+      - name: Build nft_program guest ELF
+        if: steps.nftcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet https://github.com/logos-blockchain/lez-programs.git "$RUNNER_TEMP/lez-programs"
+          git -C "$RUNNER_TEMP/lez-programs" checkout --quiet "$LEZ_PROGRAMS_REV"
+          (cd "$RUNNER_TEMP/lez-programs/programs/nft/methods/guest" && \
+            RUSTFLAGS='-C passes=lower-atomic -C link-arg=-Ttext=0x00200800 -C link-arg=--fatal-warnings -C panic=abort --cfg getrandom_backend="custom"' \
+            cargo +risc0 build --release --target riscv32im-risc0-zkvm-elf)
+          mkdir -p ~/lez-nft-elf
+          cp "$RUNNER_TEMP/lez-programs/programs/nft/methods/guest/target/riscv32im-risc0-zkvm-elf/release/nft" ~/lez-nft-elf/nft
+          rm -rf "$RUNNER_TEMP/lez-programs"
+
+      - name: Save nft_program guest ELF cache
+        if: steps.nftcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/lez-nft-elf
+          key: lez-programs-nft-elf-${{ env.LEZ_PROGRAMS_REV }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Start standalone LEZ sequencer (dev mode for fast shielded transfer check)
+        env:
+          RISC0_DEV_MODE: "1"
+          RISC0_SERVER_PATH: /usr/local/bin/r0vm
+        run: |
+          mkdir -p "$RUNNER_TEMP/seq-priv"
+          ~/lez-seq/sequencer_service setup "$RUNNER_TEMP/seq-priv/data" \
+            --config dev-env/sequencer_config.json \
+            --funding-public-key 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26 \
+            --create-channel
+          RUST_LOG=warn nohup ~/lez-seq/sequencer_service start "$RUNNER_TEMP/seq-priv/data" \
+            --rpc-listen-address 127.0.0.1:3040 > "$RUNNER_TEMP/seq-priv.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf -X POST "$SEQUENCER_RPC" -H "Content-Type: application/json" \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getLastBlockId","params":[]}' && break
+            sleep 2
+          done
+          echo
+
+      - name: Run Public -> Private and Private -> Private shielded NFT transfer E2E
+        env:
+          RISC0_DEV_MODE: "1"
+          LEZ_SEQUENCER_URL: ${{ env.SEQUENCER_RPC }}
+          RISC0_SERVER_PATH: /usr/local/bin/r0vm
+        run: |
+          export NFT_PROGRAM_ELF="$HOME/lez-nft-elf/nft"
+          cargo test -p integration-tests --test real_proving_e2e test_private_nft_transfer_end_to_end -- --ignored --nocapture
+
+      - name: Dump sequencer log on exit
+        if: always()
+        run: tail -n 60 "$RUNNER_TEMP/seq-priv.log" || true

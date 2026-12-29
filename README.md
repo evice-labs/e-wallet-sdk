@@ -6,13 +6,14 @@
 
 Provides the foundational wallet infrastructure, developer SDK, and integration tooling for the Logos Execution Zone (LEZ).
 
-### Documentation Map (By Domain)
+### Documentation Map (Global & By Domain)
 
-| Track | Status | Entry Documentation |
-|---|---|---|
-| **LEZ Wallet & Provider SDK** | Active | [ARCHITECTURE.md](docs/ARCHITECTURE.md), [sdk-api-reference.md](docs/sdk-api-reference.md) |
-| **NFT Wallet & Private Ownership Proof** | Active | [docs/nft-wallet/README.md](docs/nft-wallet/README.md), [membership-proof-spec.md](docs/nft-wallet/membership-proof-spec.md), [benchmarks.md](docs/nft-wallet/benchmarks.md) |
-| **Combined Blockchain & Multi-Zone Wallet** | Planned | Reserved `docs/blockchain-wallet/` |
+| Scope | Entry Documentation |
+|---|---|
+| **Global Documentation** | [ARCHITECTURE.md](docs/ARCHITECTURE.md), [sdk-api-reference.md](docs/sdk-api-reference.md) |
+| **LEZ Wallet & Provider SDK** | [docs/wallet/README.md](docs/wallet/README.md) |
+| **NFT Wallet & Private Ownership Proof** | [docs/nft/README.md](docs/nft/README.md), [membership-proof-spec.md](docs/nft/membership-proof-spec.md), [benchmarks.md](docs/nft/benchmarks.md), [developer-integration-guide.md](docs/nft/developer-integration-guide.md) |
+| **Blockchain & Multi-Zone Wallet** | Planned. Reserved `docs/blockchain/` |
 
 For comprehensive technical details on the underlying engine, security models, and subsystems, refer to [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -57,10 +58,11 @@ e-wallet-sdk/
 │   ├── wallet_config.json      # SDK & CLI RPC connection settings (http://127.0.0.1:3040)
 │   └── README.md               # Standalone development environment guide
 ├── integration-tests/          # End-to-end integration test suites
-├── docs/                       # Specifications and technical documentation
-│   ├── ARCHITECTURE.md         # System architecture & technical specification
-│   ├── sdk-api-reference.md    # Complete SDK API reference & JSON wire format
-│   └── nft-wallet/             # NFT wallet, membership proof spec & benchmark documentation
+├── docs/                       # Global & domain-specific technical documentation
+│   ├── ARCHITECTURE.md         # Global system architecture & technical specification
+│   ├── sdk-api-reference.md    # Global SDK API reference & JSON wire format (Wallet, Identity, LNS, NFT, Proof, Media)
+│   ├── wallet/                 # LEZ Wallet & Provider SDK domain guide
+│   └── nft/                    # NFT wallet, membership proof spec, benchmarks & integration guide
 └── .github/workflows/          # Multi-platform CI workflows (Linux & macOS)
 ```
 
@@ -154,8 +156,8 @@ e-wallet-sdk/
 
 #### 11. Standalone Development Environment (`dev-env`, Docker, Justfile)
 
-- **Containerized LEZ Sequencer:** Multi-stage `Dockerfile` packaging an authentic `sequencer_service` running in `--features standalone` mode with an in-memory mocked Bedrock L1 layer.
-- **Fast Proving Execution:** Operates under `RISC0_DEV_MODE=1` producing transaction validation and state commitments in milliseconds without zkVM STARK proving latency.
+- **Containerized LEZ Sequencer:** Multi-stage `Dockerfile` packaging an authentic `sequencer_service` (`v0.4.1`) running in `--features standalone` mode with an in-memory mocked Bedrock L1 layer.
+- **Real Proving by Default:** Leaves `RISC0_DEV_MODE` unset (`0`) so real STARK proving runs by default via `r0vm`; pass `RISC0_DEV_MODE=1` explicitly only when fast mock proving is desired during rapid local iteration.
 - **Zero Faucet Dependency:** Pre-funded genesis accounts ([`genesis_accounts.json`](dev-env/genesis_accounts.json)) with Alice (dispenser, 10T units) and Bob (counterparty, 20T units), plus shielded pools, insulating local development from external network conditions.
 - **Task Runner Orchestration:** Unified commands in root [`Justfile`](Justfile) (`just dev-start`, `just dev-stop`, `just dev-health`, `just dev-logs`, `just dev-fund`, `just dev-clean`) and root [`docker-compose.yml`](docker-compose.yml).
 - **Comprehensive Documentation:** Full setup, account tables, and operational workflows documented in [`dev-env/README.md`](dev-env/README.md).
@@ -197,8 +199,8 @@ e-wallet-sdk/
 
 #### 17. Native NFT Wallet & Private Membership Proofs (`nft/`, `nft-membership/`, `nft-gate-verifier`)
 
-- **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 14 NFT/proof C-ABI FFI functions (`e_wallet_*nft*`, including `e_wallet_get_nft_gate_state` and `e_wallet_dapp_submit_nft_gate_proof` — 78 total `e_wallet_*` exports), the worked Rust example `crates/nft-membership/prover/examples/offchain_verify.rs`, and `evice-wallet nft {list, collections, inspect, init-holding, transfer, claim-pending, register-program, member-key, prove, verify}` CLI subcommands. See [docs/nft-wallet/README.md](docs/nft-wallet/README.md).
-- **Zero-Trusted-Setup Private Membership Proofs (`nft-membership/verifier`, `nft-membership/prover`, `sdk-engine/src/nft/proof.rs`, `programs/nft-gate-verifier`):** `GK-MultiTag` over Ristretto255 with hardware RISC0 SHA-256 precompile dispatch, single batched MSM verification (`7,243,349` cycles / `72.43%` of `MAX_GAS_EXEC` at `MAX_RING_SIZE = 16`, `3.035 ms` desktop proving), context nullifier replay resistance, consensus `ValidityWindows`, monotonic epoch supersession in `SdkPersistentState`, and off-chain verification verified 1:1 across native and RISC0 guest targets. See [membership-proof-spec.md](docs/nft-wallet/membership-proof-spec.md) and [benchmarks.md](docs/nft-wallet/benchmarks.md).
+- **Native `nft_core` Engine (`sdk-engine/src/nft/mod.rs`, `decode/nft.rs`, `cli`):** Safe non-panicking Borsh state decoding (`NftState::{Definition, Master, Copy}`), collection grouping, public & unlinkable private-to-private transfers (`WalletCore::send_tx_with_pre_check` + `seal_destination` / `receive_pending_message`), holding initialization, 14 NFT/proof C-ABI FFI functions (`e_wallet_*nft*`, including `e_wallet_get_nft_gate_state` and `e_wallet_dapp_submit_nft_gate_proof` — 78 total `e_wallet_*` exports), the worked Rust example `crates/nft-membership/prover/examples/offchain_verify.rs`, and `evice-wallet nft {list, collections, inspect, init-holding, transfer, claim-pending, register-program, member-key, prove, verify}` CLI subcommands. See [docs/nft/README.md](docs/nft/README.md).
+- **Zero-Trusted-Setup Private Membership Proofs (`nft-membership/verifier`, `nft-membership/prover`, `sdk-engine/src/nft/proof.rs`, `programs/nft-gate-verifier`):** `GK-MultiTag` over Ristretto255 with hardware RISC0 SHA-256 precompile dispatch, single batched MSM verification (`7,243,349` cycles / `72.43%` of `MAX_GAS_EXEC` at `MAX_RING_SIZE = 16`, `1.878 ms` desktop proving), context nullifier replay resistance, consensus `ValidityWindows`, monotonic epoch supersession in `SdkPersistentState`, and off-chain verification verified 1:1 across native and RISC0 guest targets. See [membership-proof-spec.md](docs/nft/membership-proof-spec.md) and [benchmarks.md](docs/nft/benchmarks.md).
 - **Logos Storage Media Pipeline & Privacy-First Metadata Resolver (`sdk-engine/src/media.rs`, `store.rs`):** Supports `logos://` and `cid:` URIs via `logos-storage-nim` REST (`transport=mix&advertise=false` on Private accounts) and Basecamp `storage_module` staging/ingestion; `Simple`/`Expanded` metadata JSON parsing; isolated local cache (`metadata/`, `assets/`, `staging/`); `1 MiB` metadata JSON and `16 MiB` media asset caps; persisted `centralized_media_fetch_enabled` and `allow_centralized_media_for_private_accounts` (default `false`, blocking centralized HTTP with zero network requests on Private accounts unless explicitly opted in); 6 C-ABI FFI exports (`e_wallet_*media*` / `e_wallet_resolve_nft_metadata`); and `evice-wallet nft media {policy, upload, fetch}`.
 
 ## Quick Start
@@ -340,10 +342,12 @@ just audit-evidence
 
 ### Self-Contained Demo
 
-Execute the demo script to verify build integrity, C-ABI generation, CLI diagnostics, offline name resolution, and submission identifier output:
+Execute the reproducible demo script (`RISC0_DEV_MODE` unset) covering CLI build/info, offline `.lez` resolution, real `GK-MultiTag` proof generation & off-chain verification, media privacy policy checks, and — when a standalone LEZ `v0.4.1` sequencer and guest ELFs are available — the full real-proving end-to-end suite (`integration-tests/tests/real_proving_e2e.rs`):
 
 ```bash
 ./demo.sh
+# Require the live standalone sequencer + real proving stage:
+# DEMO_REQUIRE_LIVE_SEQUENCER=1 NFT_PROGRAM_ELF=/path/to/nft ./demo.sh
 ```
 
 ## Continuous Integration & Quality Assurance
@@ -352,6 +356,7 @@ Automated GitHub Actions workflows are configured in `.github/workflows/`:
 
 - **`ci-linux.yml`:** Runs on `ubuntu-latest` validating `cargo check`, `cargo test`, `cargo clippy`, and verifies the complete absence of test auto-approval symbols (`PolicyApprovalHandler`) in release binaries.
 - **`cli-e2e.yml`:** Builds workspace binaries, executes the complete end-to-end CLI validation suite in an isolated runner environment, and validates `./demo.sh`.
+- **`real-proving-e2e.yml`:** Runs on `ubuntu-24.04` against a freshly launched standalone LEZ `v0.4.1` sequencer (`34782113`) and real Logos Storage `v0.5.3` node with **real proving enabled** (`RISC0_DEV_MODE` unset), executing `./demo.sh` (`DEMO_REQUIRE_LIVE_SEQUENCER=1`) and `membership_bench`'s 11-case cross-target equivalence suite.
 - **`ci-macos.yml`:** Runs on `macos-latest` ensuring full macOS compilation and test suite compatibility.
 - **`testnet-smoke.yml`:** Periodic weekly and on-demand workflow running live integration smoke tests verifying Wallet CLI info, LNS offline derivation, multi-network deployment registry, and testnet adoption evidence auditing.
 

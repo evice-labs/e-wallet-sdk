@@ -9,6 +9,7 @@ use lee_core::SharedSecretKey;
 use nft_core::{Internal, Message, MetadataStandard, NftDefinition, NftState, NftValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use wallet::program_facades::program_loader::ProgramLoader;
 use wallet::{
     AccountIdentity, AccountMention, AsyncDelivery, ExecutionFailureKind, PendingMessage,
     SelectedActorState, WalletCore,
@@ -429,6 +430,39 @@ pub fn build_nft_credit_destination(
     Ok((None, async_delivery))
 }
 
+fn requires_proven_program_catalog(
+    accounts: &[AccountMention],
+    async_delivery: &AsyncDelivery,
+) -> bool {
+    !async_delivery.recoveries.is_empty()
+        || !async_delivery.seals.is_empty()
+        || !async_delivery.promotions.public.is_empty()
+        || !async_delivery.promotions.private.is_empty()
+        || accounts.iter().any(|mention| mention.identity.is_private())
+}
+
+/// Loads the deployed on-chain NFT program bytecode into a [`ProgramCatalog`] for
+/// privacy-preserving transactions (`send_proven`).
+///
+/// LEZ `send_public` and `receive_pending_message_with` resolve deployed programs
+/// automatically via [`ProgramLoader`], whereas `send_tx` / `send_tx_with_pre_check` on the
+/// privacy-preserving path require the caller to declare every non-native program dependency.
+pub async fn load_nft_program_catalog(
+    wallet: &WalletCore<TestnetSequencerClient>,
+    nft_program_id: AccountId,
+) -> Result<ProgramCatalog, ExecutionFailureKind> {
+    let deployed = ProgramLoader(wallet)
+        .program(nft_program_id)
+        .await
+        .map_err(ExecutionFailureKind::SequencerError)?
+        .ok_or_else(|| {
+            ExecutionFailureKind::TransactionBuildError(lee::error::LeeError::InvalidInput(
+                format!("Program {nft_program_id} is not deployed"),
+            ))
+        })?;
+    Ok(ProgramCatalog::from([(nft_program_id, deployed)]))
+}
+
 /// Executes an `nft_core::Message::Transfer { to }` transaction through `WalletCore::send_tx_with_pre_check`.
 ///
 /// Validates sender ownership (`NftState::Copy { owned: true }` or `NftState::Master { print_balance > 0 }`)
@@ -456,6 +490,12 @@ pub async fn execute_nft_transfer(
         )))
     })?;
 
+    let programs = if requires_proven_program_catalog(&accounts, &async_delivery) {
+        load_nft_program_catalog(wallet, nft_program_id).await?
+    } else {
+        ProgramCatalog::default()
+    };
+
     let tx_pre_check = move |selected: &[SelectedActorState]| {
         let from = &selected[0];
         let raw_bytes: &[u8] = from.actor_state_of(nft_program_id).as_ref();
@@ -471,7 +511,7 @@ pub async fn execute_nft_transfer(
             accounts,
             0,
             calldata,
-            &ProgramCatalog::default(),
+            &programs,
             None,
             async_delivery,
             None,
@@ -505,15 +545,15 @@ pub async fn execute_nft_initialize_holding(
         )))
     })?;
 
+    let async_delivery = AsyncDelivery::default();
+    let programs = if requires_proven_program_catalog(&accounts, &async_delivery) {
+        load_nft_program_catalog(wallet, nft_program_id).await?
+    } else {
+        ProgramCatalog::default()
+    };
+
     wallet
-        .send_tx(
-            accounts,
-            0,
-            calldata,
-            &ProgramCatalog::default(),
-            None,
-            AsyncDelivery::default(),
-        )
+        .send_tx(accounts, 0, calldata, &programs, None, async_delivery)
         .await
 }
 
@@ -841,5 +881,35 @@ mod tests {
             NftMetadataStatus::DefinitionMissing
         );
         assert_eq!(missing.owned_count, 1);
+    }
+
+    #[test]
+    fn proven_program_catalog_required_only_for_private_or_async_routes() {
+        let prog = default_nft_program_id();
+        let pub_accounts = vec![
+            AccountIdentity::Public(holder_id()).select_program_actor_state(prog),
+            AccountIdentity::PublicNoSign(def_id())
+                .select_program_actor_state(prog)
+                .without_authorization(),
+        ];
+        assert!(!requires_proven_program_catalog(
+            &pub_accounts,
+            &AsyncDelivery::default()
+        ));
+
+        let priv_accounts = vec![
+            AccountIdentity::PrivateOwned(holder_id()).select_program_actor_state(prog),
+            AccountIdentity::PublicNoSign(def_id())
+                .select_program_actor_state(prog)
+                .without_authorization(),
+        ];
+        assert!(requires_proven_program_catalog(
+            &priv_accounts,
+            &AsyncDelivery::default()
+        ));
+
+        let mut promoted = AsyncDelivery::default();
+        promoted.promotions.public.insert(0);
+        assert!(requires_proven_program_catalog(&pub_accounts, &promoted));
     }
 }

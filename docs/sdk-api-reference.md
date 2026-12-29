@@ -1,7 +1,8 @@
 ## Evice Wallet SDK — API Reference Manual
 
+> **Global API Reference (Wallet, Identity, LNS, NFT, Logos Storage Media & Private Membership Proofs).**
 > **Target Audience:** dApp Developers, Core Module (`e_wallet_core`) Integrators, and Native Client Engineers.
-> For NFT Wallet, Logos Storage Media Pipeline & Private Collection Membership Proof APIs, see [docs/nft-wallet/README.md](nft-wallet/README.md).
+> For domain entry guides, see [docs/wallet/README.md](wallet/README.md) and [docs/nft/README.md](nft/README.md).
 
 ## 1. Architectural Overview & API Surfaces
 
@@ -306,6 +307,12 @@ Provides capability-gated NFT inventory enumeration and approval-gated zero-know
 - **`dapp_submit_nft_gate_proof(session_id, gate_account_id, gate_program_id_opt, expected_context, submission_id, proof_payload)`:**
   Requires only session-scoped `GrantKind::NftMembershipProof` (`ProofOnly`). Runs deterministic pre-flight verification against live on-chain `GateState` before creating an approval-gated `RequestKind::NftGateAction` (`grants_account_access: false`). On approval, broadcasts `GateMessage::VerifyAndGate` using an internal public fee payer without disclosing any wallet account address to the requesting dApp; `get_request_status` returns `tx_hash` and optional `block_id` once confirmed.
   - **FFI Signature:** `e_wallet_dapp_submit_nft_gate_proof(engine: *mut FfiSdkEngine, session_id: *const c_char, gate_account_id: *const c_char, gate_program_id_opt: *const c_char, expected_context: *const c_char, submission_id: *const c_char, proof_payload: *const c_char) -> *mut c_char`
+- **`propose_nft_transfer(session_id, from_account, to_account_or_keys, nft_program_id_opt, definition_id_opt)`:**
+  Requires `GrantKind::NftProposeTransfer` on `from_account`. Validates ownership pre-flight and queues a single-asset `RequestKind::NftTransfer` approval prompt (`nft_core::Message::Transfer`). Accepts Base58, `Public/...`, `Private/...`, `PublicKey/...`, `npk:vpk`, or `.lez` destinations.
+  - **FFI Signature:** `e_wallet_propose_nft_transfer(engine: *mut FfiSdkEngine, session_id: *const c_char, from_account: *const c_char, to_account_or_keys: *const c_char, nft_program_id_opt: *const c_char, definition_id_opt: *const c_char) -> *mut c_char`
+- **`propose_nft_initialize_holding(session_id, account_id, definition_id, nft_program_id_opt)`:**
+  Requires `GrantKind::NftProposeTransfer` on `account_id`. Queues an approval-gated `RequestKind::NftInitializeHolding` prompt (`nft_core::Message::InitializeHolding`) so the account can receive NFTs for `definition_id`.
+  - **FFI Signature:** `e_wallet_propose_nft_initialize_holding(engine: *mut FfiSdkEngine, session_id: *const c_char, account_id: *const c_char, definition_id: *const c_char, nft_program_id_opt: *const c_char) -> *mut c_char`
 
 ### 3.9 `resolve_name`
 Resolves a human-readable `.lez` domain name using the clean-room Logos Name Service (LNS) client against live on-chain registry state.
@@ -397,6 +404,19 @@ Privileged interface restricted to the wallet owner / host environment:
 | `e_wallet_get_nft_membership_public_key(engine, collection_id, nft_program_id_opt)` | Derives the blinded Ristretto collection membership public key (`P = x * G`) and current monotonic epoch counter without exposing any `AccountId` or holding ID (`OwnerApi::derive_nft_membership_public_key`). | `collection_id`: Base58 collection definition ID; `nft_program_id_opt`: Optional Base58 program ID (`NULL` for canonical `nft_core`). |
 | `e_wallet_generate_nft_membership_proof(engine, collection_id, context, validity_blocks, options_json_opt)` | Generates a zero-trusted-setup `GK-MultiTag` private collection membership proof (`OwnerApi::generate_collection_membership_proof`) and atomically advances `nft_proof_epochs` so older epoch proofs become superseded. | `collection_id`: Collection definition ID; `context`: Label or 32-byte hex `context_id`; `validity_blocks`: `1..=7200` (`0` uses default `1200`); `options_json_opt`: Optional JSON (`nft_program_id`, `gate_account_id`, `gate_program_id`, `ring_keys_hex`, `anchor_block_id`). |
 | `e_wallet_verify_nft_membership_proof(engine, proof_payload, expected_collection_id, expected_context, options_json_opt)` | Deterministically verifies a membership proof off-chain or against an anchored on-chain gate snapshot (`OwnerApi::verify_nft_membership_proof` / `nft_membership_verifier::verify_offchain`), returning `valid` and machine-readable `code` (`VALID`, `NOT_A_MEMBER`, `MALFORMED_PROOF`, `CONTEXT_MISMATCH`, `PROOF_EXPIRED`, `PROOF_SUPERSEDED`, `REPLAY_DETECTED`, `INVALID_PROOF`). | `proof_payload`: Bundle JSON, raw proof JSON, or Borsh hex; `expected_collection_id`, `expected_context`, optional JSON (`nft_program_id`, `gate_account_id`, `gate_program_id`, `current_block`, `anchor_block_id`, `ring_keys_hex`, `expected_set_root_hex`, `used_context_nullifiers_hex`, `revoked_epoch_tags_hex`, `include_local_revocations`). |
+| `e_wallet_register_nft_program(engine, program_id)` | Registers an additional LEZ v0.4 NFT program ID to track across wallet accounts alongside the canonical `nft_core` program. | `program_id`: Base58 NFT program AccountId. |
+| `e_wallet_list_nft_programs(engine)` | Lists all NFT program IDs tracked by the wallet (includes canonical `DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w`). | None. |
+| `e_wallet_list_all_nfts(engine, account_id_opt, include_empty)` | Lists all NFTs held by the wallet (or filtered to `account_id_opt`), keeping assets with missing/corrupt metadata visible with explicit `NftMetadataStatus`. | `account_id_opt`: Optional account filter (`NULL` for all); `include_empty`: Include initialized-but-empty holding slots. |
+| `e_wallet_list_all_nft_collections(engine, account_id_opt)` | Lists owned NFT holdings grouped by collection (`(nft_program_id, definition_id)`). | `account_id_opt`: Optional account filter (`NULL` for all). |
+| `e_wallet_get_nft_detail(engine, account_id, nft_program_id_opt)` | Inspects a single NFT holding account and resolves its collection definition and metadata header. | `account_id`: Holding AccountId; `nft_program_id_opt`: Optional program ID (`NULL` for canonical `nft_core`). |
+| `e_wallet_list_pending_nft_credits(engine)` | Discovers incoming unclaimed private NFT credits waiting in the publication mailbox (skipped when no private accounts exist). | None. |
+| `e_wallet_claim_pending_nft_credits(engine)` | Claims all pending private NFT credits via `receive_pending_message`. | None. |
+| `e_wallet_get_media_privacy_policy(engine)` | Reads persisted NFT media privacy policy (`centralized_media_fetch_enabled`, `allow_centralized_media_for_private_accounts`), Logos Storage REST URL, and payload limits (`1 MiB` / `16 MiB`). | None. |
+| `e_wallet_set_media_privacy_policy(engine, centralized_enabled, allow_for_private, logos_storage_url_opt)` | Updates and persists NFT media privacy settings and optional Logos Storage REST API URL override. | `centralized_enabled`: Public HTTP toggle; `allow_for_private`: Private account HTTP opt-in (default `false`); `logos_storage_url_opt`: Optional URL. |
+| `e_wallet_resolve_nft_metadata(engine, uri, standard_opt, is_private_account)` | Resolves NFT metadata JSON and primary image under the active privacy policy (`logos://`, `cid:`, `https://`, `http://`). | `uri`: Metadata URI; `standard_opt`: `"simple"` / `"expanded"`; `is_private_account`: Enforces private-account blocking and `transport=mix&advertise=false`. |
+| `e_wallet_upload_nft_media(engine, file_path, mime_type_opt, advertise)` | Uploads a local metadata JSON or artwork file (`<= 16 MiB`) to the configured Logos Storage REST endpoint. | `file_path`: Local path; `mime_type_opt`: Optional MIME override; `advertise`: DHT advertise flag. |
+| `e_wallet_prepare_media_staging_path(engine, uri, media_kind)` | Prepares a deterministic local staging file path under `<data_dir>/media_cache/staging` for Basecamp `storage_module.downloadToUrl`. | `uri`: Source URI; `media_kind`: `"metadata"` or `"asset"`. |
+| `e_wallet_ingest_nft_media_file(engine, uri, media_kind, staged_file_path, mime_type_opt, standard_opt, is_private_account)` | Validates file size (`<= 1 MiB` metadata / `<= 16 MiB` asset), parses metadata JSON, and atomically ingests a staged file into `<data_dir>/media_cache`. | `uri`, `media_kind`, `staged_file_path`, optional `mime_type_opt`/`standard_opt`, `is_private_account`. |
 
 ### 4.1 Vault Passphrase Rotation (`change_password`)
 Allows the wallet owner to change the master encryption passphrase protecting local keystore storage:
@@ -455,7 +475,7 @@ Pure `#![no_std]` crate (`crates/nft-membership/verifier`) shared bit-for-bit be
 - `verify_offchain_borsh(proof_borsh, expected_nft_program_id, expected_collection_id, expected_context_id, &snapshot) -> Result<VerifiedMembership, VerifyError>`
 - `derive_context_id_from_label(label: &str) -> [u8; 32]`
 
-See [docs/nft-wallet/README.md](nft-wallet/README.md) for the complete public parameter and chain state snapshot table.
+See [docs/nft/README.md](nft/README.md) for the complete public parameter and chain state snapshot table.
 
 ## 5. Non-Blocking Approval Modal Bridge
 

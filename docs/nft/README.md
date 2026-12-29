@@ -1,4 +1,4 @@
-# Wallez NFT Wallet & Private Ownership Proof
+## Wallez NFT Wallet & Private Ownership Proof
 
 > Documentation track for non-fungible assets (`nft_core`), public/private NFT transfers, and zero-trusted-setup private collection membership proofs.
 
@@ -6,8 +6,9 @@
 
 | Document | Scope |
 |---|---|
-| [membership-proof-spec.md](membership-proof-spec.md) | Cryptographic architecture (`GK-MultiTag` over Ristretto255), zero trusted setup, security assumptions, privacy guarantees, replay/expiry/supersession rules, and limitations. |
-| [benchmarks.md](benchmarks.md) | Measured consumer desktop proving times, off-chain verification timings, RISC0 `riscv32im` guest cycle/CU costs vs `MAX_GAS_EXEC`, ELF/`ImageID` artifacts, and the 11-case cross-target equivalence suite. |
+| [membership-proof-spec.md](membership-proof-spec.md) | Cryptographic architecture (`GK-MultiTag` over Ristretto255), zero trusted setup, security assumptions, privacy guarantees, replay/expiry/supersession rules, Logos Storage payload limits, and canonical Testnet 0.4 program IDs. |
+| [benchmarks.md](benchmarks.md) | Measured consumer desktop proving times, off-chain verification timings, RISC0 `riscv32im` guest cycle/CU costs vs `MAX_GAS_EXEC`, live Testnet 0.4 deployment fees, ELF/`ImageID` artifacts, and the 11-case cross-target equivalence suite. |
+| [developer-integration-guide.md](developer-integration-guide.md) | End-to-end integration guide for `WallezKit v4.0.0` `ProofOnly` private token-gating (on-chain + off-chain), pure-Rust `nft-membership-verifier`, `lez-dispatcher`, CLI, and Basecamp GUI reference. |
 
 ## Architecture & Components
 
@@ -43,7 +44,8 @@
   - CLI subcommands: `evice-wallet nft member-key --collection <id>`, `evice-wallet nft prove --collection <id> --context <ctx>`, and `evice-wallet nft verify --proof <file> --context <ctx>` (supporting passwordless offline verification via `--current-block`).
   - Basecamp Core Domain 10 (`getNftMembershipPublicKey`, `generateNftMembershipProof`, `verifyNftMembershipProof`) and QML `NftProofModal.qml` (`Prove Ownership` + `Verify Off-Chain` tabs).
 - **On-Chain Verifier Program (`programs/nft-gate-verifier`, `programs/nft-gate-verifier/guest`):**
-  - Deployed stateful LEZ actor program maintaining anchored ring roots, context nullifiers, and monotonically superseded epoch tags, while enforcing LEZ consensus `ValidityWindows` (`anchor_block_id..expires_at_block`).
+  - Deployed on LEZ Testnet 0.4 at `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` (registered in `lez-program-registry` `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP`, deploy block `29791`, rev 2 block `34378`, IDL CID `zDvZRwzm2sDSvQQAuuGw5s3vzAuuiRmTEWLNLBezYXXmkZWxBDjh`).
+  - Stateful LEZ actor program maintaining anchored ring roots, context nullifiers, and monotonically superseded epoch tags, while enforcing LEZ consensus `ValidityWindows` (`anchor_block_id..expires_at_block`).
   - Deployable via `lez-dispatcher deploy --bin ... --kind nft-gate --network <standalone|testnet>` (or `just deploy-nft-gate <network>`), recording `nft_gate_verifier_program_header` in `deployments.json`.
   - Gate administration helpers: `lez-dispatcher init-nft-gate`, `lez-dispatcher register-gate-members`, and `lez-dispatcher inspect-nft-gate`.
   - Worked pure-Rust off-chain verification example: `cargo run --example offchain_verify -p nft-membership-prover` ([`offchain_verify.rs`](../../crates/nft-membership/prover/examples/offchain_verify.rs)).

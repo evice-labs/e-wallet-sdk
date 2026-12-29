@@ -16,12 +16,13 @@
       "max_block_size": 1048576,
       "finality_depth": 35
     },
+    "salt": "1111111111111111111111111111111111111111111111111111111111111111",
     "actions": [
       {
         "supply_account": {
           "recipient": {
             "identified": {
-              "key": "00f00d1e62fa5278307fbde46d84a022f571caff20c157b2831884cc3cc2ae4c29"
+              "key": "00346980052d24464b9669f2bd0cdec4d441c3ff3b358ffcc9477a5247a096f84c"
             }
           },
           "balance": 10000000000000
@@ -31,7 +32,7 @@
         "supply_account": {
           "recipient": {
             "identified": {
-              "key": "000223ea30d102c2f066dca058325ee30af21c23cf4dd9a16c3e4ab190ba0b49cb"
+              "key": "001ad39d12ff0cd1562c4095f8f937c35292ae1955661e781dba1a6f0f7c3b99a6"
             }
           },
           "balance": 20000000000000

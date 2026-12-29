@@ -5,7 +5,8 @@
 #
 # Highlights:
 # - Compiles `sequencer_service` with `--features standalone` (mock Bedrock L1).
-# - Operates with `RISC0_DEV_MODE=1` for millisecond-latency mock STARK proving.
+# - Runs with real STARK proving enabled by default (`RISC0_DEV_MODE` unset).
+#   Set `RISC0_DEV_MODE=1` at runtime for fast mock proving during local iteration.
 # - Integrates automated genesis setup using templates from `dev-env/`.
 # - Exposes JSON-RPC on port 3040 with an integrated Docker HEALTHCHECK.
 
@@ -29,15 +30,14 @@ RUN curl -L https://risczero.com/install | bash && \
     /root/.risc0/bin/rzup install r0vm 3.1.0 && \
     cp /root/.risc0/bin/r0vm /usr/local/bin/r0vm
 
-# Clone LEZ monorepo from upstream repository at pinned v0.4.0 release tag
-RUN git clone --depth 1 --branch v0.4.0 https://github.com/logos-blockchain/logos-execution-zone.git /build
+# Clone LEZ monorepo from upstream repository at pinned v0.4.1 release tag
+RUN git clone --depth 1 --branch v0.4.1 https://github.com/logos-blockchain/logos-execution-zone.git /build
 
-# Build sequencer_service binary with standalone mock Bedrock L1 and in-process prove support
-ENV RISC0_DEV_MODE=1
+# Build sequencer_service binary with standalone mock Bedrock L1
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/build/target \
-    cargo build --release -p sequencer_service --features standalone,prove --bin sequencer_service && \
+    cargo build --release -p sequencer_service --features standalone --bin sequencer_service && \
     cp /build/target/release/sequencer_service /usr/local/bin/sequencer_service
 
 # Stage 2: Minimal Runtime
@@ -58,10 +58,10 @@ WORKDIR /app
 EXPOSE 3040
 
 # Environment Configuration:
-# - RISC0_DEV_MODE=1: disables real STARK proving, generating instant mock execution proofs
+# - Real STARK proving is enabled by default (RISC0_DEV_MODE unset / 0).
+#   Pass `-e RISC0_DEV_MODE=1` for fast mock execution proofs during local development.
 # - RISC0_SERVER_PATH: location of r0vm executor binary
 # - RUST_LOG: structured logging filter for sequencer actors and networking
-ENV RISC0_DEV_MODE=1
 ENV RISC0_SERVER_PATH=/usr/local/bin/r0vm
 ENV RUST_LOG=info,kameo=warn,sequencer_service=info
 

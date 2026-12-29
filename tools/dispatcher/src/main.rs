@@ -213,11 +213,28 @@ pub fn get_wallet_core(network: &str) -> Result<WalletCore<SequencerClient>> {
         std::fs::create_dir_all(&dev_dir)?;
         let config_path = dev_dir.join("wallet_config.json");
         let storage_path = dev_dir.join("storage.json");
+        let sequencer_url = std::env::var("LEZ_SEQUENCER_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:3040".to_string());
 
-        if !config_path.exists() {
+        let needs_write = if config_path.exists() {
+            std::fs::read_to_string(&config_path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|v| {
+                    v.get("sequencer")
+                        .and_then(|seq| seq.get("sequencer_addr"))
+                        .and_then(|a| a.as_str())
+                        .map(|addr| addr != sequencer_url)
+                })
+                .unwrap_or(true)
+        } else {
+            true
+        };
+
+        if needs_write {
             let cfg = serde_json::json!({
                 "sequencer": {
-                    "sequencer_addr": "http://127.0.0.1:3040"
+                    "sequencer_addr": sequencer_url
                 },
                 "seq_poll_timeout": "30s",
                 "seq_tx_poll_max_blocks": 15,

@@ -78,9 +78,14 @@ dev-fund recipient amount="10000000":
     @echo "   Recipient {{recipient}} ready for funding transactions."
 
 # Native Cargo fallback (for environments without Docker daemon)
+# Uses real STARK proving by default; set RISC0_DEV_MODE=1 for fast mock proving.
 dev-native-start:
-    @echo "⚡ Starting sequencer via native Cargo..."
-    RISC0_DEV_MODE=1 cargo run --git https://github.com/logos-blockchain/logos-execution-zone.git --tag v0.4.0 --features standalone -p sequencer_service -- start dev-env/.sequencer_home --rpc-listen-address 127.0.0.1:3040
+    @echo "⚡ Starting sequencer via native Cargo (LEZ v0.4.1)..."
+    cargo run --git https://github.com/logos-blockchain/logos-execution-zone.git --tag v0.4.1 --features standalone -p sequencer_service -- start dev-env/.sequencer_home --rpc-listen-address 127.0.0.1:3040
+
+# Run live standalone LEZ v0.4.1 real-proving NFT wallet E2E suite (RISC0_DEV_MODE unset)
+e2e-real-proving:
+    env -u RISC0_DEV_MODE cargo test -p integration-tests --test real_proving_e2e -- --ignored --nocapture
 
 # ON-CHAIN SMART CONTRACT & DISPATCHER COMMANDS
 #
