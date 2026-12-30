@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/sdk-engine",
     "crates/sdk-ffi",
+    "crates/lez-nft-sdk",
     "crates/cli",
     "crates/evidence-tool",
     "crates/nft-membership/verifier",
@@ -33,10 +34,15 @@ program_loader_core   = { git = "https://github.com/logos-blockchain/logos-execu
 # LEZ Programs core types (NFT program)
 nft_core              = { git = "https://github.com/logos-blockchain/lez-programs.git", rev = "06c539b599dccde382947aaa22b3ae21274283b4", package = "nft_core" }
 
+# Logos NFT mint programs: wire types, and files stored on LEZ (ChunkTech)
+mint_core             = { git = "https://github.com/jefdiesel/lp0001-nft-gate.git", rev = "2cd1f0bcdf79fa4f64a5c309b8b82cb450a1a7c7", package = "mint_core" }
+lez_chunk_core        = { git = "https://github.com/jefdiesel/lp0001-nft-gate.git", rev = "2cd1f0bcdf79fa4f64a5c309b8b82cb450a1a7c7", package = "lez_chunk_core" }
+
 # LEZ Program Registry SDK (read-only)
 lezreg-sdk            = { git = "https://github.com/jefdiesel/lez-program-registry.git", rev = "7632c913961d466b71bef1b3d655d517ae5e53b8", package = "lezreg-sdk", default-features = false }
 
 # SDK internal crates
+lez-nft-sdk             = { path = "crates/lez-nft-sdk" }
 sdk-engine              = { path = "crates/sdk-engine" }
 sdk-ffi                 = { path = "crates/sdk-ffi" }
 testimonial-program     = { path = "programs/testimonial-program" }

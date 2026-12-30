@@ -1,0 +1,17 @@
+[package]
+name = "lez-nft-sdk"
+description = "Show and claim NFTs of the Logos NFT mint programs (v1 to v5): checked collections, copy numbers, notes and prompts, on-chain pictures and claim plans. No network, no keys."
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+
+[dependencies]
+mint_core.workspace = true
+lez_chunk_core = { workspace = true, features = ["zstd"] }
+lee_core.workspace = true
+borsh = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+ureq = { version = "2", default-features = false, features = ["tls"] }

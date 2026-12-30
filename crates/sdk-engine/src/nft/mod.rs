@@ -19,6 +19,7 @@ use crate::api::AccountPrivacy;
 use crate::client::TestnetSequencerClient;
 use crate::error::{SdkError, SdkResult};
 
+pub mod minted;
 pub mod proof;
 pub use proof::{
     DEFAULT_PROOF_VALIDITY_BLOCKS, GeneratedMembershipProof, MAX_MEMBERSHIP_RING_SIZE,
