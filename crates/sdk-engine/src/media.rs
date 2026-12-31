@@ -24,6 +24,9 @@ use url::Url;
 
 use crate::nft::NftMetadataStandard;
 
+mod on_lez;
+pub use on_lez::{lez_picture_cid, resolve_lez_picture};
+
 /// Maximum JSON metadata payload size accepted from Logos Storage or HTTP (1 MiB).
 pub const MAX_METADATA_JSON_BYTES: usize = 1024 * 1024;
 

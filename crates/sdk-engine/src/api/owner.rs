@@ -894,6 +894,17 @@ impl OwnerApi for SdkEngine {
             .sdk_state_path
             .parent()
             .unwrap_or_else(|| std::path::Path::new("."));
+        if let Some(cid) = crate::media::lez_picture_cid(uri) {
+            return Ok(crate::media::resolve_lez_picture(
+                data_dir,
+                &self.client,
+                uri,
+                &cid,
+                is_private_account,
+                &policy,
+            )
+            .await);
+        }
         Ok(
             crate::media::resolve_nft_metadata(
                 data_dir,

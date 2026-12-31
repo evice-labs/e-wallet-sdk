@@ -36,6 +36,8 @@ both. Testnet only (LEZ 0.4.1), not audited.
 Storage node doesn't have them. `PictureSource::of(link)` tells the two apart. The link is also the
 picture itself, not a JSON file about it.
 
+In Wallez, `sdk_engine::media::resolve_lez_picture` does all of this.
+
 `FileFetch` names the transactions to read, and checks every byte against the link. If the file is a
 `PictureList`, each copy has its own picture: use `for_copy(number)`. Check `image_mime` before
 showing anything.
