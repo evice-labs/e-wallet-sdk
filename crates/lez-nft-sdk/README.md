@@ -1,10 +1,9 @@
-# LEZ NFT SDK, 0.1.0
+# LNS Jef NFT SDK, 0.1.0
 
-A Rust crate for LEZ wallets: show and claim NFTs of the Logos NFT mint programs (v1 to v5), such
+A Rust crate (`crates/lez-nft-sdk`) for LEZ wallets: show and claim NFTs of the LNS Jef NFT SDK mint programs (v1 to v5), such
 as Logos Pioneers, Zombies and the game prizes, and any collection people make with them.
 
-The NFTs are ordinary ones of Logos's reference NFT program (`DCRRy1…mw6w`). A wallet that supports
-that program already lists and sends them. This crate adds the rest:
+The NFTs are ordinary ones of Logos's reference NFT program (`DCRRy1…mw6w`). LNS Jef NFT SDK adds the rest:
 
 | You get | From |
 |---|---|
