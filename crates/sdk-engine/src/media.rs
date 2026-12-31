@@ -1633,12 +1633,8 @@ pub async fn resolve_nft_metadata(
                 back_image_local_path: nested_back
                     .as_ref()
                     .and_then(|n| n.image_local_path.clone()),
-                back_image_preview: nested_back
-                    .as_ref()
-                    .and_then(|n| n.image_preview.clone()),
-                back_image_mime_type: nested_back
-                    .as_ref()
-                    .and_then(|n| n.image_mime_type.clone()),
+                back_image_preview: nested_back.as_ref().and_then(|n| n.image_preview.clone()),
+                back_image_mime_type: nested_back.as_ref().and_then(|n| n.image_mime_type.clone()),
                 back_image_size_bytes: nested_back.as_ref().and_then(|n| n.image_size_bytes),
                 back_image_cid: nested_back.as_ref().and_then(|n| n.image_cid.clone()),
                 back_image_staging_path: nested_back
@@ -1864,9 +1860,7 @@ pub async fn ingest_staged_media_file(
         back_image_local_path: nested_back
             .as_ref()
             .and_then(|n| n.image_local_path.clone()),
-        back_image_preview: nested_back
-            .as_ref()
-            .and_then(|n| n.image_preview.clone()),
+        back_image_preview: nested_back.as_ref().and_then(|n| n.image_preview.clone()),
     })
 }
 
@@ -2365,7 +2359,10 @@ mod tests {
         let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 128, 0, 255]));
         let mut png_bytes = Vec::new();
         image::DynamicImage::ImageRgba8(img)
-            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            )
             .unwrap();
 
         let preview = decode_image_preview(&png_bytes, "image/png").unwrap();

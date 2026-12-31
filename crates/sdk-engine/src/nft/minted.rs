@@ -2,9 +2,6 @@
 //! verified collection discovery, on-chain ChunkTech media resolution,
 //! copy metadata decoding, and claim plan conversion to Wallez mentions.
 
-use std::future::Future;
-use std::path::Path;
-use std::time::Duration;
 use common::HashType;
 use lee::{AccountId, Actor};
 use lez_nft_sdk::{
@@ -12,6 +9,9 @@ use lez_nft_sdk::{
     Picture, PictureList, PictureSource, Read, clean_text, image_mime,
 };
 use serde::{Deserialize, Serialize};
+use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
 use tokio::task::JoinSet;
 use wallet::WalletSequencerClient;
 
@@ -160,10 +160,7 @@ pub fn claim_mentions(plan: &ClaimPlan) -> Vec<PubTxMention> {
 }
 
 /// Reads raw actor state bytes for `(read.account, read.program)` from the sequencer.
-pub async fn read_actor_bytes(
-    client: &TestnetSequencerClient,
-    read: Read,
-) -> SdkResult<Vec<u8>> {
+pub async fn read_actor_bytes(client: &TestnetSequencerClient, read: Read) -> SdkResult<Vec<u8>> {
     let actor = Actor::new(read.account, read.program);
     let view = <TestnetSequencerClient as WalletSequencerClient>::get_account_view(client, actor)
         .await
@@ -485,7 +482,9 @@ where
             is_private_account,
             policy,
             "invalid_metadata",
-            Some("On-chain media bytes are not a supported image format (PNG/JPEG/GIF/WEBP)".into()),
+            Some(
+                "On-chain media bytes are not a supported image format (PNG/JPEG/GIF/WEBP)".into(),
+            ),
         );
     };
 
@@ -727,9 +726,7 @@ mod tests {
 
     #[test]
     fn picture_source_distinguishes_onchain_chunk_from_logos_storage() {
-        match PictureSource::of(
-            "cid://zz3MgqSM4z6K4Zy4bhjTiBm2LRTYtN77KeSBaZQrayhEprfS29we1",
-        ) {
+        match PictureSource::of("cid://zz3MgqSM4z6K4Zy4bhjTiBm2LRTYtN77KeSBaZQrayhEprfS29we1") {
             PictureSource::OnChain(cid) => {
                 assert!(cid.starts_with("zz"));
             }
@@ -912,9 +909,8 @@ mod tests {
         let mut chain = MockChunkChain::default();
         let png_bytes = test_png(8, 8, [0, 0, 255, 255]);
         let cid = chain.store(&png_bytes, 128);
-        let hanging_read = |_hash: [u8; 32]| async {
-            std::future::pending::<Result<Vec<u8>, MediaError>>().await
-        };
+        let hanging_read =
+            |_hash: [u8; 32]| async { std::future::pending::<Result<Vec<u8>, MediaError>>().await };
         let net = Network::testnet();
         let policy = MediaPrivacyPolicy::default();
         let res = resolve_onchain_chunk_picture_with(

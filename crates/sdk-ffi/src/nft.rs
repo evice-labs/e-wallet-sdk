@@ -950,10 +950,7 @@ pub unsafe extern "C" fn e_wallet_inspect_mint_collection(
             Err(e) => return error_json(&format!("Invalid collection/config ID: {}", e)),
         };
         let ffi = unsafe { &*engine };
-        match ffi
-            .runtime
-            .block_on(ffi.engine.inspect_mint_collection(id))
-        {
+        match ffi.runtime.block_on(ffi.engine.inspect_mint_collection(id)) {
             Ok(collection) => ok_json(&collection),
             Err(e) => sdk_error_json(e),
         }

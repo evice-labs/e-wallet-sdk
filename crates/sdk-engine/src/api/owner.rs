@@ -1142,9 +1142,7 @@ impl OwnerApi for SdkEngine {
         crate::nft::proof::verify_proof_offchain_standalone(&req, &extra_revoked)
     }
 
-    async fn list_known_mint_collections(
-        &self,
-    ) -> SdkResult<Vec<crate::nft::MintCollectionView>> {
+    async fn list_known_mint_collections(&self) -> SdkResult<Vec<crate::nft::MintCollectionView>> {
         {
             let store = self.store.lock().await;
             if store.state().locked {
@@ -1166,7 +1164,8 @@ impl OwnerApi for SdkEngine {
             }
         }
         let net = crate::nft::default_mint_network();
-        let col = crate::nft::load_verified_collection(&self.client, &net, config_or_def_id).await?;
+        let col =
+            crate::nft::load_verified_collection(&self.client, &net, config_or_def_id).await?;
         let is_known = net.known.iter().any(|k| k.config == col.config);
         Ok(crate::nft::mint_collection_to_view(&col, is_known))
     }
@@ -1227,7 +1226,8 @@ impl OwnerApi for SdkEngine {
 
         // Load and cryptographically verify collection config against its NFT definition.
         let net = crate::nft::default_mint_network();
-        let collection = crate::nft::load_verified_collection(&self.client, &net, config_id).await?;
+        let collection =
+            crate::nft::load_verified_collection(&self.client, &net, config_id).await?;
         if collection.minter.is_some_and(|m| m != payer_account_id) {
             return Err(SdkError::InvalidArgument(
                 lez_nft_sdk::ClaimError::MinterOnly.to_string(),
@@ -1240,12 +1240,15 @@ impl OwnerApi for SdkEngine {
         }
 
         // Check live payer native balance covers the collection price before creating any slot.
-        let payer_balance = <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account_balance(
-            &self.client,
-            payer_account_id,
-        )
-        .await
-        .map_err(|e| SdkError::Internal(anyhow::anyhow!("Failed reading payer balance: {}", e)))?;
+        let payer_balance =
+            <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account_balance(
+                &self.client,
+                payer_account_id,
+            )
+            .await
+            .map_err(|e| {
+                SdkError::Internal(anyhow::anyhow!("Failed reading payer balance: {}", e))
+            })?;
         if payer_balance < collection.price {
             return Err(SdkError::InvalidArgument(format!(
                 "Insufficient LGO balance on payer account: have {} units, need {} units for claim price.",
