@@ -32,6 +32,7 @@ borsh.workspace = true
 chrono.workspace = true
 dashmap.workspace = true
 hex.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 log.workspace = true
 rand.workspace = true
 reqwest.workspace = true
@@ -57,5 +58,6 @@ dev-auto-approve = []
 
 [dev-dependencies]
 jsonrpsee.workspace = true
+lez_chunk_core.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
