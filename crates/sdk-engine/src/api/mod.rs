@@ -589,6 +589,31 @@ pub trait OwnerApi {
         &self,
         req: VerifyMembershipProofRequest,
     ) -> impl std::future::Future<Output = SdkResult<MembershipVerificationOutcome>> + Send;
+
+    fn list_known_mint_collections(
+        &self,
+    ) -> impl std::future::Future<Output = SdkResult<Vec<crate::nft::MintCollectionView>>> + Send;
+
+    fn inspect_mint_collection(
+        &self,
+        config_or_def_id: AccountId,
+    ) -> impl std::future::Future<Output = SdkResult<crate::nft::MintCollectionView>> + Send;
+
+    fn get_minted_copy_info(
+        &self,
+        holding_account_id: AccountId,
+        definition_id: AccountId,
+        config_id_opt: Option<AccountId>,
+    ) -> impl std::future::Future<Output = SdkResult<Option<crate::nft::MintedCopyInfoView>>> + Send;
+
+    fn propose_claim_minted_nft(
+        &self,
+        session_id: &SessionId,
+        config_id: AccountId,
+        payer_account_id: AccountId,
+        holding_account_id_opt: Option<AccountId>,
+        prompt_opt: Option<String>,
+    ) -> impl std::future::Future<Output = SdkResult<crate::nft::ClaimMintedNftResult>> + Send;
 }
 
 mod dapp;
