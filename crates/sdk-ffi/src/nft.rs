@@ -1,8 +1,19 @@
 use crate::*;
 use sdk_engine::{
-    GeneratedMembershipProof, MembershipProofRequest, NftCollectionView, NftItemView,
-    PendingNftCreditView, SdkError, SubmitNftGateProofRequest, VerifyMembershipProofRequest,
+    GeneratedMembershipProof, MembershipProofRequest, MintCollectionView, MintedCopyInfoView,
+    NftCollectionView, NftItemView, PendingNftCreditView, SdkError, SubmitNftGateProofRequest,
+    VerifyMembershipProofRequest,
 };
+
+#[derive(Serialize)]
+struct MintCollectionsResponse {
+    collections: Vec<MintCollectionView>,
+}
+
+#[derive(Serialize)]
+struct MintedCopyInfoResponse {
+    copy_info: Option<MintedCopyInfoView>,
+}
 
 #[derive(Serialize)]
 struct NftItemsResponse {
@@ -895,6 +906,156 @@ pub unsafe extern "C" fn e_wallet_dapp_submit_nft_gate_proof(
                 });
                 to_c_string(&json.to_string())
             }
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+/// Lists verified built-in LNS Jef NFT SDK mint-program collections (v1–v5) on testnet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_list_known_mint_collections(
+    engine: *mut FfiSdkEngine,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.list_known_mint_collections())
+        {
+            Ok(collections) => ok_json(&MintCollectionsResponse { collections }),
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+/// Inspects and cryptographically verifies an LNS Jef NFT SDK mint collection by config or known definition ID.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_inspect_mint_collection(
+    engine: *mut FfiSdkEngine,
+    config_or_def_id: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let raw_id = match unsafe { parse_c_str(config_or_def_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let id = match parse_account_id_str(raw_id) {
+            Ok(v) => v,
+            Err(e) => return error_json(&format!("Invalid collection/config ID: {}", e)),
+        };
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.inspect_mint_collection(id))
+        {
+            Ok(collection) => ok_json(&collection),
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+/// Reads and sanitizes the on-chain mint copy record (edition number, prompt, or game note).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_get_minted_copy_info(
+    engine: *mut FfiSdkEngine,
+    holding_account_id: *const c_char,
+    definition_id: *const c_char,
+    config_id_opt: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let holding_str = match unsafe { parse_c_str(holding_account_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let holding_id = match parse_account_id_str(holding_str) {
+            Ok(v) => v,
+            Err(e) => return error_json(&format!("Invalid holding_account_id: {}", e)),
+        };
+        let def_str = match unsafe { parse_c_str(definition_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let def_id = match parse_account_id_str(def_str) {
+            Ok(v) => v,
+            Err(e) => return error_json(&format!("Invalid definition_id: {}", e)),
+        };
+        let cfg_opt = match parse_optional_account_id(config_id_opt) {
+            Ok(opt) => opt,
+            Err(e) => return error_json(&e),
+        };
+        let ffi = unsafe { &*engine };
+        match ffi
+            .runtime
+            .block_on(ffi.engine.get_minted_copy_info(holding_id, def_id, cfg_opt))
+        {
+            Ok(copy_info) => ok_json(&MintedCopyInfoResponse { copy_info }),
+            Err(e) => sdk_error_json(e),
+        }
+    })
+}
+
+/// Proposes a public mint-claim transaction via the standard approval prompt.
+/// Passing NULL or empty `holding_account_id_opt` auto-creates and persists a fresh Public holding slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn e_wallet_propose_claim_minted_nft(
+    engine: *mut FfiSdkEngine,
+    session_id: *const c_char,
+    config_id: *const c_char,
+    payer_account_id: *const c_char,
+    holding_account_id_opt: *const c_char,
+    prompt_opt: *const c_char,
+) -> *mut c_char {
+    catch_ffi(error_json("FFI panic"), || {
+        if engine.is_null() {
+            return error_json("Null engine handle");
+        }
+        let sess_str = match unsafe { parse_c_str(session_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let cfg_str = match unsafe { parse_c_str(config_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let cfg_id = match parse_account_id_str(cfg_str) {
+            Ok(v) => v,
+            Err(e) => return error_json(&format!("Invalid config_id: {}", e)),
+        };
+        let payer_str = match unsafe { parse_c_str(payer_account_id) } {
+            Ok(s) => s,
+            Err(e) => return error_json(e),
+        };
+        let payer_id = match parse_account_id_str(payer_str) {
+            Ok(v) => v,
+            Err(e) => return error_json(&format!("Invalid payer_account_id: {}", e)),
+        };
+        let holding_opt = match parse_optional_account_id(holding_account_id_opt) {
+            Ok(opt) => opt,
+            Err(e) => return error_json(&e),
+        };
+        let prompt = match unsafe { parse_c_str_optional(prompt_opt) } {
+            Ok(opt) => opt.map(ToString::to_string),
+            Err(e) => return error_json(e),
+        };
+        let sid = SessionId(sess_str.to_string());
+        let ffi = unsafe { &*engine };
+        match ffi.runtime.block_on(ffi.engine.propose_claim_minted_nft(
+            &sid,
+            cfg_id,
+            payer_id,
+            holding_opt,
+            prompt,
+        )) {
+            Ok(result) => ok_json(&result),
             Err(e) => sdk_error_json(e),
         }
     })
