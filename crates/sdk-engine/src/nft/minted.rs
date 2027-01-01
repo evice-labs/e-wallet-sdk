@@ -123,7 +123,8 @@ pub fn mint_collection_to_view(c: &Collection, is_known: bool) -> MintCollection
         is_sold_out: c.sold_out(),
         is_minter_only: c.minter.is_some(),
         requires_prompt: c.version == MintVersion::V5,
-        has_per_copy_picture: c.version == MintVersion::V5 || c.config.to_string() == ZOMBIES_CONFIG,
+        has_per_copy_picture: c.version == MintVersion::V5
+            || c.config.to_string() == ZOMBIES_CONFIG,
         is_known,
     }
 }
