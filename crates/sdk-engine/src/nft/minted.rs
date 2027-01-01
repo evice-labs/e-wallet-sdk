@@ -394,9 +394,11 @@ pub fn resolve_drawn_picture(
     let rgb = zombie_art::draw(&words);
     let side = zombie_art::SIDE * DRAWN_SCALE;
     let mut rgba = Vec::with_capacity(side * side * 4);
-    for row in rgb.chunks_exact(zombie_art::SIDE * 3) {
+    for row in rgb.as_chunks::<{ zombie_art::SIDE * 3 }>().0 {
         let line: Vec<u8> = row
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[1], c[2], 255].repeat(DRAWN_SCALE))
             .collect();
         for _ in 0..DRAWN_SCALE {
