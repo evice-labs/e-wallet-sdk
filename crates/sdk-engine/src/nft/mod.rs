@@ -345,7 +345,7 @@ pub fn build_nft_item_from_states(
         printable_supply,
         metadata,
         metadata_status,
-        has_per_copy_picture: has_per_copy_picture(&default_mint_network(), &definition_id),
+        has_per_copy_picture: minted::has_default_per_copy_picture(&definition_id),
     })
 }
 

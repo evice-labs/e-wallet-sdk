@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::task::JoinSet;
 use wallet::WalletSequencerClient;
@@ -57,8 +58,6 @@ pub struct MintCollectionView {
     pub is_sold_out: bool,
     pub is_minter_only: bool,
     pub requires_prompt: bool,
-    #[serde(default)]
-    pub has_per_copy_picture: bool,
     pub is_known: bool,
 }
 
@@ -123,8 +122,6 @@ pub fn mint_collection_to_view(c: &Collection, is_known: bool) -> MintCollection
         is_sold_out: c.sold_out(),
         is_minter_only: c.minter.is_some(),
         requires_prompt: c.version == MintVersion::V5,
-        has_per_copy_picture: c.version == MintVersion::V5
-            || c.config.to_string() == ZOMBIES_CONFIG,
         is_known,
     }
 }
@@ -382,12 +379,20 @@ const ZOMBIE_URI: &str = "lez-drawn:zombies/";
 /// Each drawn square becomes this many pixels a side: 80 squares give 480 pixels.
 const DRAWN_SCALE: usize = 6;
 
+static DEFAULT_MINT_NETWORK: LazyLock<Network> = LazyLock::new(Network::testnet);
+
 /// Returns `true` when `definition_id` refers to a known collection whose individual copies
 /// render their own per-copy picture rather than the shared collection cover.
 #[must_use]
 pub fn has_per_copy_picture(net: &Network, definition_id: &AccountId) -> bool {
     net.config_of(definition_id)
         .is_some_and(|cfg| cfg.to_string() == ZOMBIES_CONFIG)
+}
+
+/// Checks [`has_per_copy_picture`] against the cached default testnet configuration.
+#[must_use]
+pub(crate) fn has_default_per_copy_picture(definition_id: &AccountId) -> bool {
+    has_per_copy_picture(&DEFAULT_MINT_NETWORK, definition_id)
 }
 
 /// Maximum serialized byte size allowed for a cached [`MintedCopyInfoView`] JSON entry (16 KiB).
@@ -451,7 +456,7 @@ pub fn store_cached_minted_copy_info(
     data_dir: &Path,
     info: &MintedCopyInfoView,
 ) -> Result<(), MediaError> {
-    if !info.is_drawn_from_prompt && info.preferred_picture_uri.is_none() {
+    if info.preferred_picture_uri.is_none() {
         return Ok(());
     }
     if let Some(ref uri) = info.preferred_picture_uri
@@ -855,7 +860,6 @@ mod tests {
             is_sold_out: false,
             is_minter_only: false,
             requires_prompt: true,
-            has_per_copy_picture: true,
             is_known: true,
         };
         assert_eq!(view.name, "Zombies");
@@ -1164,7 +1168,7 @@ mod tests {
                 .is_none()
         );
 
-        // Entries without a per-copy picture are not persisted.
+        // Entries without a per-copy picture URI (even if prompt-based) are not persisted.
         let plain_holding = AccountId::new([4; 32]);
         let plain = MintedCopyInfoView {
             holding_account_id: plain_holding,
@@ -1174,6 +1178,18 @@ mod tests {
         };
         store_cached_minted_copy_info(dir.path(), &plain).unwrap();
         assert!(load_cached_minted_copy_info(dir.path(), plain_holding, def, None).is_none());
+
+        let prompt_no_uri_holding = AccountId::new([5; 32]);
+        let prompt_no_uri = MintedCopyInfoView {
+            holding_account_id: prompt_no_uri_holding,
+            preferred_picture_uri: None,
+            is_drawn_from_prompt: true,
+            ..info.clone()
+        };
+        store_cached_minted_copy_info(dir.path(), &prompt_no_uri).unwrap();
+        assert!(
+            load_cached_minted_copy_info(dir.path(), prompt_no_uri_holding, def, None).is_none()
+        );
 
         // Unexpected URI schemes are rejected on store and load.
         let mut unsafe_info = info.clone();
