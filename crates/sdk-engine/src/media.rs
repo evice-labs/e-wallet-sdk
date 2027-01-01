@@ -764,7 +764,11 @@ impl MediaCache {
     }
 }
 
-fn write_atomic(tmp_path: &Path, final_path: &Path, data: &[u8]) -> Result<(), MediaError> {
+pub(crate) fn write_atomic(
+    tmp_path: &Path,
+    final_path: &Path,
+    data: &[u8],
+) -> Result<(), MediaError> {
     {
         let mut f = fs::File::create(tmp_path)?;
         f.write_all(data)?;
