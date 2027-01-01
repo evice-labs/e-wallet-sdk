@@ -889,6 +889,9 @@ impl OwnerApi for SdkEngine {
                 st.logos_storage_api_url.as_deref(),
             )
         };
+        if let Some(drawn) = crate::nft::resolve_drawn_picture(uri, is_private_account, &policy) {
+            return Ok(drawn);
+        }
         let data_dir = self
             .config
             .sdk_state_path
