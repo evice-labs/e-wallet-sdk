@@ -2,6 +2,24 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
+## [v0.5.1] - 2027-01-02
+
+### Mint Program Self-Claim, Per-Copy Artwork, Wallez Pioneer Edition & Real-Proving E2E
+- **LNS Jef NFT SDK Mint Integration (`crates/lez-nft-sdk`, `crates/sdk-engine/src/nft/minted.rs`, `crates/sdk-ffi/src/nft.rs` — PR #43, #45, #47):**
+  - Added the zero-network/zero-key `lez-nft-sdk` crate supporting mint programs v1–v5, verified config/definition checks (`Collection::check`), hash-verified parallel ChunkTech `cid://` picture fetching (up to `8` concurrent reads, `256` tx ceiling, `15s` timeout), sanitized `CopyInfo` decoding, and approval-gated public self-claim via `propose_pub_tx`.
+  - Exported 4 new C-ABI functions (`e_wallet_list_known_mint_collections`, `e_wallet_inspect_mint_collection`, `e_wallet_get_minted_copy_info`, `e_wallet_propose_claim_minted_nft`), bringing the total to **82** exported `e_wallet_*` symbols.
+- **Deterministic Prompt-Drawn Zombies Artwork & Per-Copy Caching (`crates/zombie-art`, `crates/sdk-engine/src/nft/{minted.rs,mod.rs}`, `crates/sdk-engine/src/api/owner.rs` — PR #46, #50):**
+  - Added `zombie-art` drawing each Zombies NFT copy (`80×80 → 480×480` RGBA8) deterministically from its on-chain prompt with zero network or disk I/O.
+  - Added `NftItemView.has_per_copy_picture` backed by a `LazyLock<Network>` default config lookup, plus atomic bounded copy-info caching (`<data_dir>/media_cache/copy_info/<sha256>.json`, `<= 16 KiB`, URI allowlist, public holdings only).
+- **2-Sided NFT Media & Lanczos3 Previews (`crates/sdk-engine/src/media.rs` — PR #45, #49):**
+  - Added optional 2-sided `back_image` parsing/staging and bounded RGBA8 `DecodedImagePreview` buffers (`<= 512px` max edge) downscaled with `FilterType::Lanczos3`.
+- **Wallez Pioneer Edition & Dispatcher Mint Tooling (`crates/lez-nft-sdk/src/network.rs`, `tools/dispatcher/src/mint.rs` — PR #48):**
+  - Added `lez-dispatcher create-mint-collection` (Mint V3) and passwordless `mint-stats` (v1–v5), and registered **Wallez Pioneer Edition** (`CONFIG_ID` `Bm5xpA2Eu5np83hdrdSqAAYgTrfoQHmYtPSWU59iijZ1`, `DEFINITION_ID` `5iwHPFdSzbdgaxG1kvtVjeqx1n1BVvoT6z3TEmuJn38c`, block `37839`, `111` free open self-claim copies) in `Network::testnet().known`.
+- **Real-Proving E2E & Private NFT Catalog Fix (`crates/sdk-engine/`, `.github/workflows/real-proving-e2e.yml`, `docs/` — PR #42):**
+  - Fixed loading the deployed NFT program catalog for privacy-preserving NFT transactions, added the split real-proving E2E CI workflow (gate proof E2E + shielded private NFT transfer), reorganized global/domain docs, and recorded revision 2 Logos Storage IDL CIDs.
+- **Version Bump & Docs (`Cargo.toml`, `docs/sdk-api-reference.md`, `docs/nft/developer-integration-guide.md`):**
+  - Bumped workspace version from `0.5.0` to `0.5.1` and updated API reference & integration guide docs.
+
 ## [v0.5.0] - 2026-12-25
 
 ### Native NFT Wallet, Logos Storage Media Privacy, ZK Membership Proofs & ProofOnly Gate APIs
