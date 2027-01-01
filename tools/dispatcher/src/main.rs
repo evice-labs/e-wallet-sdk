@@ -1,3 +1,5 @@
+mod mint;
+
 use anyhow::{Context, Result};
 use borsh::BorshDeserialize;
 use clap::{Parser, Subcommand};
@@ -81,7 +83,7 @@ pub fn save_deployments(cfg: &DeploymentsConfig) -> Result<()> {
     Ok(())
 }
 
-fn resolve_account_mention(
+pub(crate) fn resolve_account_mention(
     raw: &str,
     wallet_core: &WalletCore<SequencerClient>,
 ) -> Result<AccountId> {
@@ -143,7 +145,7 @@ pub fn alice_account_id() -> AccountId {
     genesis_alice().account_id
 }
 
-fn resolve_payer_id(
+pub(crate) fn resolve_payer_id(
     wallet_core: &WalletCore<SequencerClient>,
     payer: Option<String>,
 ) -> Result<AccountId> {
@@ -408,6 +410,97 @@ enum Commands {
             help = "Network target: standalone or testnet"
         )]
         network: String,
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Create a new Mint V3 NFT collection (open self-claim by default, numbered copies + description)
+    #[allow(clippy::too_many_arguments)]
+    CreateMintCollection {
+        #[arg(long, help = "Collection display name (max 64 UTF-8 bytes)")]
+        name: String,
+        #[arg(
+            long,
+            default_value = "",
+            help = "On-chain collection description (max 280 UTF-8 bytes)"
+        )]
+        description: String,
+        #[arg(
+            long,
+            help = "Metadata or picture URI (e.g. logos://<CID>, max 256 bytes)"
+        )]
+        uri: String,
+        #[arg(
+            long,
+            help = "Number of claimable copies (master PDA holds 1 additional unit)"
+        )]
+        copies: u128,
+        #[arg(
+            long,
+            default_value_t = 0,
+            help = "Claim price in base units (0 = free self-claim)"
+        )]
+        price: u128,
+        #[arg(
+            long,
+            default_value = "Evice Labs",
+            help = "Creators metadata string (max 256 bytes)"
+        )]
+        creators: String,
+        #[arg(long, value_enum, default_value_t = mint::MetadataStandardArg::Simple, help = "NFT metadata standard")]
+        standard: mint::MetadataStandardArg,
+        #[arg(long, help = "Treasury public account (defaults to payer)")]
+        treasury: Option<String>,
+        #[arg(
+            long,
+            help = "Optional fresh staging public account owned by wallet (creates new if omitted)"
+        )]
+        staging: Option<String>,
+        #[arg(long, help = "Optional 32-byte salt hex (random if omitted)")]
+        salt: Option<String>,
+        #[arg(
+            long,
+            help = "Override Mint V3 program ID (defaults to testnet Mint V3)"
+        )]
+        mint_program: Option<String>,
+        #[arg(long, help = "Override NFT program ID (defaults to testnet nft_core)")]
+        nft_program: Option<String>,
+        #[arg(
+            long,
+            help = "Payer public account (defaults to first public account in wallet)"
+        )]
+        payer: Option<String>,
+        #[arg(
+            long,
+            help = "Path to wallet directory containing wallet_config.json and storage.json"
+        )]
+        wallet_dir: Option<String>,
+        #[arg(
+            long,
+            default_value = "testnet",
+            help = "Network target: testnet or standalone"
+        )]
+        network: String,
+        #[arg(
+            long,
+            default_value = "false",
+            help = "Preview derived PDAs and payload without sending"
+        )]
+        dry_run: bool,
+        #[arg(long, default_value = "false")]
+        json: bool,
+    },
+    /// Read live Mint collection claim stats (passwordless, supports v1-v5)
+    MintStats {
+        #[arg(long, help = "Collection config or known definition AccountId")]
+        config: String,
+        #[arg(
+            long,
+            default_value = "testnet",
+            help = "Network target: testnet or standalone"
+        )]
+        network: String,
+        #[arg(long, help = "Optional custom LEZ sequencer RPC URL")]
+        rpc: Option<String>,
         #[arg(long, default_value = "false")]
         json: bool,
     },
@@ -863,6 +956,54 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+
+        Commands::CreateMintCollection {
+            name,
+            description,
+            uri,
+            copies,
+            price,
+            creators,
+            standard,
+            treasury,
+            staging,
+            salt,
+            mint_program,
+            nft_program,
+            payer,
+            wallet_dir,
+            network,
+            dry_run,
+            json,
+        } => {
+            mint::run_create_mint_collection(mint::CreateMintCollectionArgs {
+                name,
+                description,
+                uri,
+                copies,
+                price,
+                creators,
+                standard,
+                treasury,
+                staging,
+                salt,
+                mint_program,
+                nft_program,
+                payer,
+                wallet_dir,
+                network,
+                dry_run,
+                json,
+            })
+            .await
+        }
+
+        Commands::MintStats {
+            config,
+            network,
+            rpc,
+            json,
+        } => mint::run_mint_stats(&config, &network, rpc.as_deref(), json).await,
 
         Commands::Raw {
             program,
