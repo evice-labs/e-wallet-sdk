@@ -167,7 +167,7 @@ e-wallet-sdk/
 #### 12. On-Chain Smart Contract, Program Deployment & Dispatcher (`programs/`, `tools/`, `deployments.json`)
 
 - **zkVM Testimonial Smart Contract (`programs/testimonial-program`):** Embeds the `wallet` entry from `submissions.json` into submitter PDA records with strict invariant checks ($\le 280$ byte text, $\le 64$ byte moniker, submitter deduplication per submission ID).
-- **On-Chain Dispatcher Tool (`tools/dispatcher`, `lez-dispatcher`):** CLI tool for chunked program bytecode deployment via `ProgramLoader`, sending on-chain testimonial transactions, initializing/updating/inspecting NFT gate actors (`init-nft-gate`, `register-gate-members`, `inspect-nft-gate`), checking registry status, and dispatching raw instructions.
+- **On-Chain Dispatcher Tool (`tools/dispatcher`, `lez-dispatcher`):** CLI tool for chunked program bytecode deployment via `ProgramLoader`, sending on-chain testimonial transactions, initializing/updating/inspecting NFT gate actors (`init-nft-gate`, `register-gate-members`, `inspect-nft-gate`), creating Mint V3 NFT collections (`create-mint-collection`), reading passwordless live claim stats for v1–v5 (`mint-stats`), checking registry status, and dispatching raw instructions.
 - **Unified Deployment Registry (`deployments.json`):** Tracks deployed program header accounts across `standalone` (local) and `testnet` (public) environments, dynamically linked with `TestimonialDecoder`.
 - **Adoption Evidence Auditing (`crates/evidence-tool`):** Supports `--mode testimonial` (default, `submissions.json` → `wallet`) and `--mode nft-gate` (`submissions.json` → `nft`, Borsh `GateVerifiedEvent` scanning, distinct nullifiers, and monthly dispersion).
 
