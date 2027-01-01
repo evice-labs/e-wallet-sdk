@@ -10,8 +10,10 @@ use lez_nft_sdk::{
     Picture, PictureList, PictureSource, Read, clean_text, image_mime,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::task::JoinSet;
 use wallet::WalletSequencerClient;
@@ -21,7 +23,7 @@ use crate::error::{SdkError, SdkResult};
 use crate::media::{
     DecodedImagePreview, MEDIA_FETCH_TIMEOUT_SECS, MediaError, MediaPrivacyPolicy,
     ResolvedNftMetadataView, decode_image_preview, decode_image_preview_from_path,
-    load_cached_asset, store_onchain_image_in_cache,
+    load_cached_asset, store_onchain_image_in_cache, write_atomic,
 };
 use crate::request::{PubTxIdentity, PubTxMention};
 
@@ -55,6 +57,8 @@ pub struct MintCollectionView {
     pub is_sold_out: bool,
     pub is_minter_only: bool,
     pub requires_prompt: bool,
+    #[serde(default)]
+    pub has_per_copy_picture: bool,
     pub is_known: bool,
 }
 
@@ -119,6 +123,7 @@ pub fn mint_collection_to_view(c: &Collection, is_known: bool) -> MintCollection
         is_sold_out: c.sold_out(),
         is_minter_only: c.minter.is_some(),
         requires_prompt: c.version == MintVersion::V5,
+        has_per_copy_picture: c.version == MintVersion::V5 || c.config.to_string() == ZOMBIES_CONFIG,
         is_known,
     }
 }
@@ -375,6 +380,99 @@ const ZOMBIES_CONFIG: &str = "8BarYWtk4qp7bnenJspmy6vKbXTeNaf5PFpRuFQArvx8";
 const ZOMBIE_URI: &str = "lez-drawn:zombies/";
 /// Each drawn square becomes this many pixels a side: 80 squares give 480 pixels.
 const DRAWN_SCALE: usize = 6;
+
+/// Returns `true` when `definition_id` refers to a known collection whose individual copies
+/// render their own per-copy picture rather than the shared collection cover.
+#[must_use]
+pub fn has_per_copy_picture(net: &Network, definition_id: &AccountId) -> bool {
+    net.config_of(definition_id)
+        .is_some_and(|cfg| cfg.to_string() == ZOMBIES_CONFIG)
+}
+
+/// Maximum serialized byte size allowed for a cached [`MintedCopyInfoView`] JSON entry (16 KiB).
+const MAX_COPY_INFO_CACHE_BYTES: usize = 16 * 1024;
+
+fn is_safe_cached_picture_uri(uri: &str) -> bool {
+    uri.starts_with(ZOMBIE_URI) || uri.starts_with("cid://")
+}
+
+fn copy_info_cache_path(
+    data_dir: &Path,
+    holding_account_id: AccountId,
+    definition_id: AccountId,
+) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(holding_account_id.to_string().as_bytes());
+    hasher.update(b"::");
+    hasher.update(definition_id.to_string().as_bytes());
+    let key = hex::encode(hasher.finalize());
+    data_dir
+        .join("media_cache")
+        .join("copy_info")
+        .join(format!("{key}.json"))
+}
+
+/// Loads a previously cached immutable [`MintedCopyInfoView`] for a public holding.
+/// Returns `None` if missing, oversized, corrupt, mismatched, or containing an unexpected URI scheme.
+#[must_use]
+pub fn load_cached_minted_copy_info(
+    data_dir: &Path,
+    holding_account_id: AccountId,
+    definition_id: AccountId,
+    config_id_opt: Option<AccountId>,
+) -> Option<MintedCopyInfoView> {
+    let path = copy_info_cache_path(data_dir, holding_account_id, definition_id);
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_COPY_INFO_CACHE_BYTES as u64 {
+        return None;
+    }
+    let raw = fs::read(&path).ok()?;
+    let info: MintedCopyInfoView = serde_json::from_slice(&raw).ok()?;
+    if info.holding_account_id != holding_account_id || info.definition_id != definition_id {
+        return None;
+    }
+    if let Some(expected_cfg) = config_id_opt
+        && info.collection_config_id != expected_cfg
+    {
+        return None;
+    }
+    if let Some(ref uri) = info.preferred_picture_uri
+        && !is_safe_cached_picture_uri(uri)
+    {
+        return None;
+    }
+    Some(info)
+}
+
+/// Atomically caches an immutable [`MintedCopyInfoView`] for a public holding when it carries
+/// a per-copy picture URI (so future wallet opens render immediately without waiting on RPC).
+pub fn store_cached_minted_copy_info(
+    data_dir: &Path,
+    info: &MintedCopyInfoView,
+) -> Result<(), MediaError> {
+    if !info.is_drawn_from_prompt && info.preferred_picture_uri.is_none() {
+        return Ok(());
+    }
+    if let Some(ref uri) = info.preferred_picture_uri
+        && !is_safe_cached_picture_uri(uri)
+    {
+        return Err(MediaError::UnsupportedScheme(uri.clone()));
+    }
+    let bytes = serde_json::to_vec(info)
+        .map_err(|e| MediaError::InvalidMetadata(format!("Copy info encode failed: {}", e)))?;
+    if bytes.len() > MAX_COPY_INFO_CACHE_BYTES {
+        return Err(MediaError::PayloadTooLarge {
+            actual_bytes: bytes.len() as u64,
+            limit_bytes: MAX_COPY_INFO_CACHE_BYTES,
+        });
+    }
+    let final_path = copy_info_cache_path(data_dir, info.holding_account_id, info.definition_id);
+    if let Some(parent) = final_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_path = final_path.with_extension("tmp");
+    write_atomic(&tmp_path, &final_path, &bytes)
+}
 
 /// The address [`resolve_drawn_picture`] takes for a copy made from a prompt. `None` when this SDK
 /// can't draw that collection; the collection's picture stands for it then.
@@ -756,6 +854,7 @@ mod tests {
             is_sold_out: false,
             is_minter_only: false,
             requires_prompt: true,
+            has_per_copy_picture: true,
             is_known: true,
         };
         assert_eq!(view.name, "Zombies");
@@ -1020,6 +1119,73 @@ mod tests {
         chain.transactions = intact;
         let recovered = chain.resolve(dir.path(), &cid, None).await;
         assert_eq!(recovered.status, "resolved");
+    }
+
+    #[test]
+    fn detects_per_copy_picture_collections() {
+        let net = Network::testnet();
+        let zombies_def: AccountId = "DtnjynQJF1bWBmHztbKET5oKUxkBGGcpYoKDmJRSbVnb"
+            .parse()
+            .unwrap();
+        let pioneer_def: AccountId = "5iwHPFdSzbdgaxG1kvtVjeqx1n1BVvoT6z3TEmuJn38c"
+            .parse()
+            .unwrap();
+        assert!(has_per_copy_picture(&net, &zombies_def));
+        assert!(!has_per_copy_picture(&net, &pioneer_def));
+    }
+
+    #[test]
+    fn caches_and_validates_minted_copy_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = AccountId::new([1; 32]);
+        let def = AccountId::new([2; 32]);
+        let holding = AccountId::new([3; 32]);
+        let info = MintedCopyInfoView {
+            collection_config_id: cfg,
+            definition_id: def,
+            holding_account_id: holding,
+            copy_number: 42,
+            note_kind: "prompt".to_string(),
+            prompt: Some("pink mohawk".to_string()),
+            game_name: None,
+            game_picture_uri: None,
+            preferred_picture_uri: Some("lez-drawn:zombies/pink+mohawk".to_string()),
+            is_drawn_from_prompt: true,
+            rows: Vec::new(),
+        };
+        store_cached_minted_copy_info(dir.path(), &info).unwrap();
+
+        let loaded = load_cached_minted_copy_info(dir.path(), holding, def, None).unwrap();
+        assert_eq!(loaded, info);
+        assert!(load_cached_minted_copy_info(dir.path(), holding, def, Some(cfg)).is_some());
+        assert!(
+            load_cached_minted_copy_info(dir.path(), holding, def, Some(AccountId::new([9; 32])))
+                .is_none()
+        );
+
+        // Entries without a per-copy picture are not persisted.
+        let plain_holding = AccountId::new([4; 32]);
+        let plain = MintedCopyInfoView {
+            holding_account_id: plain_holding,
+            preferred_picture_uri: None,
+            is_drawn_from_prompt: false,
+            ..info.clone()
+        };
+        store_cached_minted_copy_info(dir.path(), &plain).unwrap();
+        assert!(load_cached_minted_copy_info(dir.path(), plain_holding, def, None).is_none());
+
+        // Unexpected URI schemes are rejected on store and load.
+        let mut unsafe_info = info.clone();
+        unsafe_info.preferred_picture_uri = Some("https://evil.example/a.png".to_string());
+        assert!(store_cached_minted_copy_info(dir.path(), &unsafe_info).is_err());
+
+        let path = copy_info_cache_path(dir.path(), holding, def);
+        fs::write(&path, serde_json::to_vec(&unsafe_info).unwrap()).unwrap();
+        assert!(load_cached_minted_copy_info(dir.path(), holding, def, None).is_none());
+
+        // Oversized cache files are ignored.
+        fs::write(&path, vec![b'x'; MAX_COPY_INFO_CACHE_BYTES + 1]).unwrap();
+        assert!(load_cached_minted_copy_info(dir.path(), holding, def, None).is_none());
     }
 
     #[tokio::test]

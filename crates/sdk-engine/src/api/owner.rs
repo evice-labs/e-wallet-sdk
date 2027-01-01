@@ -1179,21 +1179,51 @@ impl OwnerApi for SdkEngine {
         definition_id: AccountId,
         config_id_opt: Option<AccountId>,
     ) -> SdkResult<Option<crate::nft::MintedCopyInfoView>> {
-        {
+        let is_private_holding = {
             let store = self.store.lock().await;
             if store.state().locked {
                 return Err(SdkError::WalletLocked);
             }
+            drop(store);
+            let guard = self.wallet.lock().await;
+            let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
+            wallet
+                .storage()
+                .key_chain()
+                .private_account_ids()
+                .any(|(id, _)| id == holding_account_id)
+        };
+        let data_dir = self
+            .config
+            .sdk_state_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        if !is_private_holding
+            && let Some(cached) = crate::nft::load_cached_minted_copy_info(
+                data_dir,
+                holding_account_id,
+                definition_id,
+                config_id_opt,
+            )
+        {
+            return Ok(Some(cached));
         }
         let net = crate::nft::default_mint_network();
-        crate::nft::load_minted_copy_info(
+        let fetched = crate::nft::load_minted_copy_info(
             &self.client,
             &net,
             holding_account_id,
             definition_id,
             config_id_opt,
         )
-        .await
+        .await?;
+        if !is_private_holding
+            && let Some(ref info) = fetched
+            && let Err(err) = crate::nft::store_cached_minted_copy_info(data_dir, info)
+        {
+            log::warn!("Failed caching minted copy info: {}", err);
+        }
+        Ok(fetched)
     }
 
     async fn propose_claim_minted_nft(

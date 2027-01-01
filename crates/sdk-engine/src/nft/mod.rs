@@ -23,8 +23,9 @@ pub mod minted;
 pub mod proof;
 pub use minted::{
     ClaimMintedNftResult, MintCollectionView, MintedCopyInfoView, default_mint_network,
-    load_minted_copy_info, load_verified_collection, load_verified_known_collections,
-    mint_collection_to_view, resolve_drawn_picture, resolve_onchain_chunk_picture,
+    has_per_copy_picture, load_cached_minted_copy_info, load_minted_copy_info,
+    load_verified_collection, load_verified_known_collections, mint_collection_to_view,
+    resolve_drawn_picture, resolve_onchain_chunk_picture, store_cached_minted_copy_info,
 };
 pub use proof::{
     DEFAULT_PROOF_VALIDITY_BLOCKS, GeneratedMembershipProof, MAX_MEMBERSHIP_RING_SIZE,
@@ -145,6 +146,8 @@ pub struct NftItemView {
     pub printable_supply: Option<u128>,
     pub metadata: Option<NftMetadataView>,
     pub metadata_status: NftMetadataStatus,
+    #[serde(default)]
+    pub has_per_copy_picture: bool,
 }
 
 /// Collection-grouped summary of NFTs held by the wallet or filtered account.
@@ -342,6 +345,7 @@ pub fn build_nft_item_from_states(
         printable_supply,
         metadata,
         metadata_status,
+        has_per_copy_picture: has_per_copy_picture(&default_mint_network(), &definition_id),
     })
 }
 
