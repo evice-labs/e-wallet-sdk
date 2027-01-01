@@ -39,8 +39,9 @@ picture itself, not a JSON file about it.
 `PictureList`, each copy has its own picture: use `for_copy(number)`. Check `image_mime` before
 showing anything.
 
-`Picture::Drawn` is a copy made from a prompt (Zombies). Its picture is drawn by the collection's own
-app and isn't stored anywhere, so show the prompt with the collection's picture.
+`Picture::Drawn` is a copy made from a prompt (Zombies). Its picture isn't stored anywhere. For
+Zombies, `zombie_art::draw(prompt)` (`crates/zombie-art`) gives it. For any other such collection,
+show the prompt with the collection's picture.
 
 ## Claim an NFT
 

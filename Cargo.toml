@@ -4,6 +4,7 @@ members = [
     "crates/sdk-engine",
     "crates/sdk-ffi",
     "crates/lez-nft-sdk",
+    "crates/zombie-art",
     "crates/cli",
     "crates/evidence-tool",
     "crates/nft-membership/verifier",
@@ -43,6 +44,7 @@ lezreg-sdk            = { git = "https://github.com/jefdiesel/lez-program-regist
 
 # SDK internal crates
 lez-nft-sdk             = { path = "crates/lez-nft-sdk" }
+zombie-art              = { path = "crates/zombie-art" }
 sdk-engine              = { path = "crates/sdk-engine" }
 sdk-ffi                 = { path = "crates/sdk-ffi" }
 testimonial-program     = { path = "programs/testimonial-program" }
@@ -62,6 +64,7 @@ clap            = { version = "4.5.42", features = ["derive", "env"] }
 curve25519-dalek = { version = "4.1.3", default-features = false, features = ["alloc", "precomputed-tables", "zeroize"] }
 dashmap         = "6"
 env_logger      = "0.11"
+flate2          = "1"
 hex             = "0.4.3"
 itertools       = "0.14.0"
 jsonrpsee       = { version = "0.26.0", features = ["client"] }

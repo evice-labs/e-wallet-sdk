@@ -2,6 +2,7 @@
 //! verified collection discovery, on-chain ChunkTech media resolution,
 //! copy metadata decoding, and claim plan conversion to Wallez mentions.
 
+use base64::Engine as _;
 use common::HashType;
 use lee::{AccountId, Actor};
 use lez_nft_sdk::{
@@ -18,9 +19,9 @@ use wallet::WalletSequencerClient;
 use crate::client::TestnetSequencerClient;
 use crate::error::{SdkError, SdkResult};
 use crate::media::{
-    MEDIA_FETCH_TIMEOUT_SECS, MediaError, MediaPrivacyPolicy, ResolvedNftMetadataView,
-    decode_image_preview, decode_image_preview_from_path, load_cached_asset,
-    store_onchain_image_in_cache,
+    DecodedImagePreview, MEDIA_FETCH_TIMEOUT_SECS, MediaError, MediaPrivacyPolicy,
+    ResolvedNftMetadataView, decode_image_preview, decode_image_preview_from_path,
+    load_cached_asset, store_onchain_image_in_cache,
 };
 use crate::request::{PubTxIdentity, PubTxMention};
 
@@ -368,6 +369,50 @@ fn empty_onchain_view(
     }
 }
 
+/// The Zombies collection's config: the only one whose pictures this SDK can draw.
+const ZOMBIES_CONFIG: &str = "8BarYWtk4qp7bnenJspmy6vKbXTeNaf5PFpRuFQArvx8";
+/// A picture that is stored nowhere and drawn from the words after this.
+const ZOMBIE_URI: &str = "lez-drawn:zombies/";
+/// Each drawn square becomes this many pixels a side: 80 squares give 480 pixels.
+const DRAWN_SCALE: usize = 6;
+
+/// The address [`resolve_drawn_picture`] takes for a copy made from a prompt. `None` when this SDK
+/// can't draw that collection; the collection's picture stands for it then.
+fn drawn_picture_uri(config: &AccountId, prompt: &str) -> Option<String> {
+    (config.to_string() == ZOMBIES_CONFIG)
+        .then(|| format!("{ZOMBIE_URI}{}", zombie_art::tidy(prompt).replace(' ', "+")))
+}
+
+/// Draws a [`MintedCopyInfoView::preferred_picture_uri`] of a copy made from a prompt. `None` when
+/// `uri` is no such address. Needs no network and writes no file.
+pub fn resolve_drawn_picture(
+    uri: &str,
+    is_private_account: bool,
+    policy: &MediaPrivacyPolicy,
+) -> Option<ResolvedNftMetadataView> {
+    let words = uri.strip_prefix(ZOMBIE_URI)?.replace('+', " ");
+    let rgb = zombie_art::draw(&words);
+    let side = zombie_art::SIDE * DRAWN_SCALE;
+    let mut rgba = Vec::with_capacity(side * side * 4);
+    for row in rgb.chunks_exact(zombie_art::SIDE * 3) {
+        let line: Vec<u8> = row
+            .chunks_exact(3)
+            .flat_map(|c| [c[0], c[1], c[2], 255].repeat(DRAWN_SCALE))
+            .collect();
+        for _ in 0..DRAWN_SCALE {
+            rgba.extend_from_slice(&line);
+        }
+    }
+    let mut view = empty_onchain_view(uri, is_private_account, policy, "resolved", None);
+    view.source_kind = "drawn".to_string();
+    view.image_preview = Some(DecodedImagePreview {
+        width: side as u32,
+        height: side as u32,
+        rgba_base64: base64::engine::general_purpose::STANDARD.encode(&rgba),
+    });
+    Some(view)
+}
+
 struct OnchainPictureContext<'a> {
     data_dir: &'a Path,
     net: &'a Network,
@@ -617,9 +662,9 @@ pub async fn load_minted_copy_info(
                 Err(_) => None,
             }
         }
-        Picture::Drawn { .. } => {
+        Picture::Drawn { prompt, .. } => {
             is_drawn_from_prompt = true;
-            None
+            drawn_picture_uri(&collection.config, &prompt)
         }
         _ => None,
     };
@@ -715,6 +760,72 @@ mod tests {
         assert_eq!(view.description, "Prompt art");
         assert!(view.requires_prompt);
         assert_eq!(view.remaining, "88");
+    }
+
+    #[test]
+    fn draws_each_zombie_from_its_own_prompt() {
+        let policy = MediaPrivacyPolicy::default();
+        let zombies = default_mint_network().known[1].config;
+        assert_eq!(zombies.to_string(), ZOMBIES_CONFIG);
+        let view = |prompt: &str| {
+            let uri = drawn_picture_uri(&zombies, prompt).unwrap();
+            resolve_drawn_picture(&uri, false, &policy).unwrap()
+        };
+        let a = view("Pink Mohawk, 2 horns!");
+        assert_eq!(a.uri, "lez-drawn:zombies/pink+mohawk+two+horns");
+        assert_eq!(
+            (a.status.as_str(), a.source_kind.as_str()),
+            ("resolved", "drawn")
+        );
+        let preview = a.image_preview.unwrap();
+        assert_eq!((preview.width, preview.height), (480, 480));
+        let rgba = base64::engine::general_purpose::STANDARD
+            .decode(&preview.rgba_base64)
+            .unwrap();
+        assert_eq!(rgba.len(), 480 * 480 * 4);
+        // Every square, where it belongs.
+        let rgb = zombie_art::draw("pink mohawk two horns");
+        for (x, y) in [(0, 0), (79, 0), (40, 41), (0, 79), (79, 79)] {
+            let (at, from) = (((y * 6 + 3) * 480 + x * 6 + 3) * 4, (y * 80 + x) * 3);
+            assert_eq!(rgba[at..at + 3], rgb[from..from + 3]);
+            assert_eq!(rgba[at + 3], 255);
+        }
+        assert_ne!(
+            view("magic skeleton king").image_preview.unwrap(),
+            view("bloody king").image_preview.unwrap()
+        );
+    }
+
+    #[test]
+    fn draws_no_other_collection_and_no_other_link() {
+        let net = default_mint_network();
+        for known in net
+            .known
+            .iter()
+            .filter(|k| k.config.to_string() != ZOMBIES_CONFIG)
+        {
+            assert_eq!(drawn_picture_uri(&known.config, "pink mohawk"), None);
+        }
+        assert_eq!(
+            drawn_picture_uri(&AccountId::new([7; 32]), "pink mohawk"),
+            None
+        );
+        let policy = MediaPrivacyPolicy::default();
+        for uri in [
+            "",
+            "zombies/king",
+            "lez-drawn:other/king",
+            "cid://zz1",
+            "https://x.y/z",
+        ] {
+            assert!(resolve_drawn_picture(uri, false, &policy).is_none());
+        }
+        // An address made up by someone else can't make it fail.
+        for words in ["", "+++", "\u{1f9df}", "%00&x=1", &"a".repeat(100_000)] {
+            assert!(
+                resolve_drawn_picture(&format!("{ZOMBIE_URI}{words}"), true, &policy).is_some()
+            );
+        }
     }
 
     #[test]

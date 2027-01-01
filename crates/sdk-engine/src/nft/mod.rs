@@ -24,7 +24,7 @@ pub mod proof;
 pub use minted::{
     ClaimMintedNftResult, MintCollectionView, MintedCopyInfoView, default_mint_network,
     load_minted_copy_info, load_verified_collection, load_verified_known_collections,
-    mint_collection_to_view, resolve_onchain_chunk_picture,
+    mint_collection_to_view, resolve_drawn_picture, resolve_onchain_chunk_picture,
 };
 pub use proof::{
     DEFAULT_PROOF_VALIDITY_BLOCKS, GeneratedMembershipProof, MAX_MEMBERSHIP_RING_SIZE,
