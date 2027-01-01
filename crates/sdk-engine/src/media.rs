@@ -1034,7 +1034,7 @@ pub fn decode_image_preview(bytes: &[u8], mime_type: &str) -> Option<DecodedImag
         decoded.resize(
             MAX_PREVIEW_EDGE_PX,
             MAX_PREVIEW_EDGE_PX,
-            image::imageops::FilterType::Triangle,
+            image::imageops::FilterType::Lanczos3,
         )
     } else {
         decoded
