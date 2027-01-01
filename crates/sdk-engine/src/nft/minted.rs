@@ -767,7 +767,13 @@ mod tests {
     #[test]
     fn draws_each_zombie_from_its_own_prompt() {
         let policy = MediaPrivacyPolicy::default();
-        let zombies = default_mint_network().known[1].config;
+        let net = default_mint_network();
+        let zombies = net
+            .known
+            .iter()
+            .find(|k| k.config.to_string() == ZOMBIES_CONFIG)
+            .expect("Zombies collection present in known list")
+            .config;
         assert_eq!(zombies.to_string(), ZOMBIES_CONFIG);
         let view = |prompt: &str| {
             let uri = drawn_picture_uri(&zombies, prompt).unwrap();
