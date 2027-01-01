@@ -33,16 +33,18 @@ pub use identity::{
     AttestationPayload, IdentityCommitment, IdentitySecret, RegistrationPayload, ScopedNullifier,
 };
 pub use media::{
-    CENTRALIZED_MEDIA_DISCLOSURE, DEFAULT_LOGOS_STORAGE_API_URL, LOGOS_STORAGE_DEFAULT_CHUNK_SIZE,
-    LogosStorageUploadResult, MAX_MEDIA_ASSET_BYTES, MAX_METADATA_JSON_BYTES, MediaIngestResult,
-    MediaKind, MediaPrivacyPolicy, NftAttribute, ParsedNftMetadataJson, ResolvedNftMetadataView,
+    CENTRALIZED_MEDIA_DISCLOSURE, DEFAULT_LOGOS_STORAGE_API_URL, DecodedImagePreview,
+    LOGOS_STORAGE_DEFAULT_CHUNK_SIZE, LogosStorageUploadResult, MAX_MEDIA_ASSET_BYTES,
+    MAX_METADATA_JSON_BYTES, MAX_PREVIEW_EDGE_PX, MediaIngestResult, MediaKind, MediaPrivacyPolicy,
+    NftAttribute, ParsedNftMetadataJson, ResolvedNftMetadataView,
 };
 pub use nft::{
-    DEFAULT_NFT_PROGRAM_ID, DEFAULT_PROOF_VALIDITY_BLOCKS, GeneratedMembershipProof,
-    MAX_MEMBERSHIP_RING_SIZE, MAX_PROOF_VALIDITY_BLOCKS, MembershipProofRequest,
-    MembershipPublicKeyView, MembershipVerificationOutcome, NftCollectionView, NftGateStateView,
-    NftHoldingKind, NftItemView, NftMetadataStandard, NftMetadataStatus, NftMetadataView,
-    PendingNftCreditView, SubmitNftGateProofRequest, VerifyMembershipProofRequest,
+    ClaimMintedNftResult, DEFAULT_NFT_PROGRAM_ID, DEFAULT_PROOF_VALIDITY_BLOCKS,
+    GeneratedMembershipProof, MAX_MEMBERSHIP_RING_SIZE, MAX_PROOF_VALIDITY_BLOCKS,
+    MembershipProofRequest, MembershipPublicKeyView, MembershipVerificationOutcome,
+    MintCollectionView, MintedCopyInfoView, NftCollectionView, NftGateStateView, NftHoldingKind,
+    NftItemView, NftMetadataStandard, NftMetadataStatus, NftMetadataView, PendingNftCreditView,
+    SubmitNftGateProofRequest, VerifyMembershipProofRequest, default_mint_network,
     default_nft_program_id, encode_verify_and_gate_calldata, gate_state_to_view,
     parse_submission_id_bytes, verify_nft_proof_offchain,
 };

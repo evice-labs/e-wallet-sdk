@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Show and claim NFTs of the Logos NFT mint programs in any LEZ wallet.
+//! Show and claim NFTs of the LNS Jef NFT SDK mint programs (v1–v5) in any LEZ wallet.
 //!
 //! The NFTs themselves live in Logos's reference NFT program, which a wallet may support already.
 //! This crate adds what the mint programs put on top: which collection a copy is from, its

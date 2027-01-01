@@ -889,11 +889,27 @@ impl OwnerApi for SdkEngine {
                 st.logos_storage_api_url.as_deref(),
             )
         };
+        if let Some(drawn) = crate::nft::resolve_drawn_picture(uri, is_private_account, &policy) {
+            return Ok(drawn);
+        }
         let data_dir = self
             .config
             .sdk_state_path
             .parent()
             .unwrap_or_else(|| std::path::Path::new("."));
+        if let lez_nft_sdk::PictureSource::OnChain(cid) = lez_nft_sdk::PictureSource::of(uri) {
+            let net = crate::nft::default_mint_network();
+            return Ok(crate::nft::resolve_onchain_chunk_picture(
+                data_dir,
+                &self.client,
+                &net,
+                &cid,
+                None,
+                is_private_account,
+                &policy,
+            )
+            .await);
+        }
         Ok(
             crate::media::resolve_nft_metadata(
                 data_dir,
@@ -1127,6 +1143,248 @@ impl OwnerApi for SdkEngine {
         };
 
         crate::nft::proof::verify_proof_offchain_standalone(&req, &extra_revoked)
+    }
+
+    async fn list_known_mint_collections(&self) -> SdkResult<Vec<crate::nft::MintCollectionView>> {
+        {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+        let net = crate::nft::default_mint_network();
+        crate::nft::load_verified_known_collections(&self.client, &net).await
+    }
+
+    async fn inspect_mint_collection(
+        &self,
+        config_or_def_id: AccountId,
+    ) -> SdkResult<crate::nft::MintCollectionView> {
+        {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+        let net = crate::nft::default_mint_network();
+        let col =
+            crate::nft::load_verified_collection(&self.client, &net, config_or_def_id).await?;
+        let is_known = net.known.iter().any(|k| k.config == col.config);
+        Ok(crate::nft::mint_collection_to_view(&col, is_known))
+    }
+
+    async fn get_minted_copy_info(
+        &self,
+        holding_account_id: AccountId,
+        definition_id: AccountId,
+        config_id_opt: Option<AccountId>,
+    ) -> SdkResult<Option<crate::nft::MintedCopyInfoView>> {
+        {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+        let net = crate::nft::default_mint_network();
+        crate::nft::load_minted_copy_info(
+            &self.client,
+            &net,
+            holding_account_id,
+            definition_id,
+            config_id_opt,
+        )
+        .await
+    }
+
+    async fn propose_claim_minted_nft(
+        &self,
+        session_id: &SessionId,
+        config_id: AccountId,
+        payer_account_id: AccountId,
+        holding_account_id_opt: Option<AccountId>,
+        prompt_opt: Option<String>,
+    ) -> SdkResult<crate::nft::ClaimMintedNftResult> {
+        {
+            let store = self.store.lock().await;
+            if store.state().locked {
+                return Err(SdkError::WalletLocked);
+            }
+        }
+
+        // Verify payer belongs to this wallet's Public accounts (mint claims execute publicly).
+        let payer_is_owned_public = {
+            let guard = self.wallet.lock().await;
+            let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
+            wallet
+                .storage()
+                .key_chain()
+                .public_account_ids()
+                .any(|(id, _)| id == payer_account_id)
+        };
+        if !payer_is_owned_public {
+            return Err(SdkError::InvalidArgument(
+                "Claim payer must be a Public account owned by this wallet (shielded accounts cannot claim directly; transfer privately afterward).".into(),
+            ));
+        }
+
+        // Load and cryptographically verify collection config against its NFT definition.
+        let net = crate::nft::default_mint_network();
+        let collection =
+            crate::nft::load_verified_collection(&self.client, &net, config_id).await?;
+        if collection.minter.is_some_and(|m| m != payer_account_id) {
+            return Err(SdkError::InvalidArgument(
+                lez_nft_sdk::ClaimError::MinterOnly.to_string(),
+            ));
+        }
+        if collection.sold_out() {
+            return Err(SdkError::InvalidArgument(
+                lez_nft_sdk::ClaimError::SoldOut.to_string(),
+            ));
+        }
+
+        // Check live payer native balance covers the collection price before creating any slot.
+        let payer_balance =
+            <TestnetSequencerClient as wallet::WalletSequencerClient>::get_account_balance(
+                &self.client,
+                payer_account_id,
+            )
+            .await
+            .map_err(|e| {
+                SdkError::Internal(anyhow::anyhow!("Failed reading payer balance: {}", e))
+            })?;
+        if payer_balance < collection.price {
+            return Err(SdkError::InvalidArgument(format!(
+                "Insufficient LGO balance on payer account: have {} units, need {} units for claim price.",
+                payer_balance, collection.price
+            )));
+        }
+        if payer_balance == 0 {
+            return Err(SdkError::InvalidArgument(
+                "Payer account has 0 LGO balance and cannot cover transaction fees.".into(),
+            ));
+        }
+
+        // Validate prompt (v5) and check on-chain words reservation before creating any slot.
+        let prompt_trimmed = prompt_opt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if collection.version == lez_nft_sdk::MintVersion::V5 {
+            let Some(prompt) = prompt_trimmed else {
+                return Err(SdkError::InvalidArgument(
+                    lez_nft_sdk::ClaimError::NeedsPrompt.to_string(),
+                ));
+            };
+            let words_read = collection
+                .words_read(prompt)
+                .map_err(|e| SdkError::InvalidArgument(e.to_string()))?;
+            let words_raw = crate::nft::minted::read_actor_bytes(&self.client, words_read).await?;
+            match lez_nft_sdk::words_owner(&words_raw) {
+                lez_nft_sdk::WordsOwner::Free => {}
+                lez_nft_sdk::WordsOwner::Copy { holding, number } => {
+                    return Err(SdkError::InvalidArgument(format!(
+                        "Those prompt words were already claimed (copy #{} at {}). Try different words.",
+                        number, holding
+                    )));
+                }
+                lez_nft_sdk::WordsOwner::Unreadable => {
+                    return Err(SdkError::InvalidArgument(
+                        "Those prompt words are already reserved on-chain.".into(),
+                    ));
+                }
+            }
+        } else if prompt_trimmed.is_some() {
+            return Err(SdkError::InvalidArgument(
+                lez_nft_sdk::ClaimError::NoPrompt.to_string(),
+            ));
+        }
+
+        // Resolve holding account: validate explicit Public empty account, or create & persist fresh slot.
+        let (holding_account_id, auto_created_holding) = match holding_account_id_opt {
+            Some(explicit_holding) => {
+                let is_owned_public = {
+                    let guard = self.wallet.lock().await;
+                    let wallet = guard.as_ref().ok_or(SdkError::WalletLocked)?;
+                    wallet
+                        .storage()
+                        .key_chain()
+                        .public_account_ids()
+                        .any(|(id, _)| id == explicit_holding)
+                };
+                if !is_owned_public {
+                    return Err(SdkError::InvalidArgument(
+                        "Holding account must be a Public account owned by this wallet.".into(),
+                    ));
+                }
+                let existing_raw = crate::nft::minted::read_actor_bytes(
+                    &self.client,
+                    lez_nft_sdk::Read {
+                        account: explicit_holding,
+                        program: collection.nft_program,
+                    },
+                )
+                .await?;
+                if !existing_raw.is_empty() {
+                    return Err(SdkError::InvalidArgument(
+                        "Selected holding account already has an NFT state. Choose an empty Public account or auto-create a fresh slot.".into(),
+                    ));
+                }
+                (explicit_holding, false)
+            }
+            None => {
+                let safe_name = lez_nft_sdk::clean_text(&collection.name);
+                let label = if safe_name.is_empty() {
+                    "NFT Claim Slot".to_string()
+                } else {
+                    format!("NFT: {}", safe_name)
+                };
+                let new_id = self.create_account_public(Some(label)).await?;
+                (new_id, true)
+            }
+        };
+
+        let plan = collection
+            .claim(payer_account_id, holding_account_id, prompt_trimmed)
+            .map_err(|e| SdkError::InvalidArgument(e.to_string()))?;
+        let mentions = crate::nft::minted::claim_mentions(&plan);
+
+        let safe_col_name = lez_nft_sdk::clean_text(&collection.name);
+        let desc = match prompt_trimmed {
+            Some(p) => format!(
+                "Claim NFT from '{}' (price: {} units, holding: {}, prompt: '{}')",
+                safe_col_name,
+                collection.price,
+                holding_account_id,
+                lez_nft_sdk::clean_text(p)
+            ),
+            None => format!(
+                "Claim NFT from '{}' (price: {} units, holding: {})",
+                safe_col_name, collection.price, holding_account_id
+            ),
+        };
+
+        // Ensure payer and holding accounts have Propose grant in this session? Never escalate silently —
+        // let propose_pub_tx enforce GrantKind::Propose strictly as designed.
+        let request_id = self
+            .propose_pub_tx(
+                session_id,
+                mentions,
+                0,
+                Some(payer_account_id),
+                plan.message,
+                Some(desc),
+            )
+            .await?;
+
+        Ok(crate::nft::ClaimMintedNftResult {
+            request_id: request_id.to_string(),
+            config_id: collection.config,
+            definition_id: collection.definition,
+            holding_account_id,
+            payer_account_id,
+            price: collection.price.to_string(),
+            auto_created_holding,
+        })
     }
 }
 

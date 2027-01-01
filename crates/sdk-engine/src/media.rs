@@ -455,6 +455,8 @@ pub struct ParsedNftMetadataJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub animation_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_url: Option<String>,
@@ -524,6 +526,47 @@ pub fn parse_nft_metadata_json(
         }
     }
 
+    let mut back_image = opt_str("back_image").or_else(|| opt_str("back_image_url"));
+    if back_image.is_none()
+        && let Some(files) = properties
+            .as_ref()
+            .and_then(|p| p.get("files"))
+            .and_then(|f| f.as_array())
+    {
+        for entry in files {
+            let role = entry
+                .get("role")
+                .or_else(|| entry.get("side"))
+                .or_else(|| entry.get("label"))
+                .and_then(|r| r.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if role != "back" && role != "reverse" {
+                continue;
+            }
+            if let Some(uri) = entry
+                .get("uri")
+                .and_then(|u| u.as_str())
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+            {
+                let mime_hint = entry
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if mime_hint.is_empty() || mime_hint.starts_with("image/") {
+                    back_image = Some(uri.to_string());
+                    break;
+                }
+            }
+        }
+    }
+    if back_image.is_some() && back_image == image {
+        back_image = None;
+    }
+
     let attributes = obj
         .get("attributes")
         .and_then(|v| v.as_array())
@@ -560,6 +603,7 @@ pub fn parse_nft_metadata_json(
         name: opt_str("name"),
         description: opt_str("description"),
         image,
+        back_image,
         animation_url: opt_str("animation_url"),
         external_url: opt_str("external_url"),
         attributes,
@@ -569,7 +613,7 @@ pub fn parse_nft_metadata_json(
 
 /// Metadata sidecar stored alongside cached media bytes inside `<data_dir>/media_cache`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct CachedMediaSidecar {
+pub struct CachedMediaSidecar {
     pub uri: String,
     pub media_kind: MediaKind,
     pub mime_type: String,
@@ -875,6 +919,8 @@ pub struct ResolvedNftMetadataView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_local_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_preview: Option<DecodedImagePreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub image_mime_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_size_bytes: Option<u64>,
@@ -882,6 +928,22 @@ pub struct ResolvedNftMetadataView {
     pub image_cid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_staging_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_local_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_preview: Option<DecodedImagePreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_mime_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_size_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_cid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_staging_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -899,6 +961,8 @@ pub struct MediaIngestResult {
     pub uri: String,
     pub media_kind: MediaKind,
     pub local_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<DecodedImagePreview>,
     pub mime_type: String,
     pub size_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -913,6 +977,115 @@ pub struct MediaIngestResult {
     pub image_staging_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_local_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_preview: Option<DecodedImagePreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_cid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_staging_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_local_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_image_preview: Option<DecodedImagePreview>,
+}
+
+/// Bounded RGBA8 raster preview suitable for painting on a sandboxed Basecamp `ui_qml` `Canvas`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecodedImagePreview {
+    pub width: u32,
+    pub height: u32,
+    pub rgba_base64: String,
+}
+
+/// Maximum edge dimension (pixels) for decoded inline RGBA8 previews sent over core IPC.
+pub const MAX_PREVIEW_EDGE_PX: u32 = 512;
+/// Maximum raw source image byte length accepted for preview decoding.
+pub const MAX_PREVIEW_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PREVIEW_SOURCE_DIM: u32 = 8192;
+
+/// Decodes a bounded raster image (`png`, `jpeg`, `gif`, `webp`) into an RGBA8 pixel buffer
+/// scaled down to at most [`MAX_PREVIEW_EDGE_PX`] on its longest side for sandbox-safe `Canvas` rendering.
+#[must_use]
+pub fn decode_image_preview(bytes: &[u8], mime_type: &str) -> Option<DecodedImagePreview> {
+    if bytes.is_empty() || bytes.len() > MAX_PREVIEW_SOURCE_BYTES {
+        return None;
+    }
+    let normalized_mime = mime_type.split(';').next()?.trim().to_ascii_lowercase();
+    let format = match normalized_mime.as_str() {
+        "image/png" => image::ImageFormat::Png,
+        "image/jpeg" => image::ImageFormat::Jpeg,
+        "image/gif" => image::ImageFormat::Gif,
+        "image/webp" => image::ImageFormat::WebP,
+        _ => return None,
+    };
+    let cursor = std::io::Cursor::new(bytes);
+    let reader = image::ImageReader::with_format(cursor, format);
+    let (src_w, src_h) = reader.into_dimensions().ok()?;
+    if src_w == 0 || src_h == 0 || src_w > MAX_PREVIEW_SOURCE_DIM || src_h > MAX_PREVIEW_SOURCE_DIM
+    {
+        return None;
+    }
+    let decoded = image::load_from_memory_with_format(bytes, format).ok()?;
+    let resized = if src_w.max(src_h) > MAX_PREVIEW_EDGE_PX {
+        decoded.resize(
+            MAX_PREVIEW_EDGE_PX,
+            MAX_PREVIEW_EDGE_PX,
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        decoded
+    };
+    let rgba = resized.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    use base64::Engine as _;
+    let rgba_base64 = base64::engine::general_purpose::STANDARD.encode(rgba.as_raw());
+    Some(DecodedImagePreview {
+        width,
+        height,
+        rgba_base64,
+    })
+}
+
+/// Reads a cached raster image file from disk and decodes it into a bounded [`DecodedImagePreview`].
+#[must_use]
+pub fn decode_image_preview_from_path(path: &Path, mime_type: &str) -> Option<DecodedImagePreview> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_PREVIEW_SOURCE_BYTES as u64 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    decode_image_preview(&bytes, mime_type)
+}
+
+/// Checks whether a canonical image asset URI is already stored in the isolated wallet cache.
+pub fn load_cached_asset(
+    data_dir: &Path,
+    canonical_uri: &str,
+) -> Option<(PathBuf, CachedMediaSidecar)> {
+    MediaCache::for_data_dir(data_dir).load_cached(canonical_uri, MediaKind::Asset)
+}
+
+/// Stores verified on-chain image bytes (e.g. ChunkTech) in the isolated wallet asset cache.
+pub fn store_onchain_image_in_cache(
+    data_dir: &Path,
+    canonical_uri: &str,
+    bytes: &[u8],
+    mime_type: &str,
+) -> Result<(PathBuf, CachedMediaSidecar), MediaError> {
+    MediaCache::for_data_dir(data_dir).store(
+        canonical_uri,
+        MediaKind::Asset,
+        bytes,
+        Some(mime_type),
+        "onchain_chunk",
+    )
 }
 
 fn build_http_client() -> Result<reqwest::Client, MediaError> {
@@ -1259,6 +1432,7 @@ struct NestedImageResolution {
     image_uri: String,
     image_status: Option<String>,
     image_local_path: Option<String>,
+    image_preview: Option<DecodedImagePreview>,
     image_mime_type: Option<String>,
     image_size_bytes: Option<u64>,
     image_cid: Option<String>,
@@ -1281,27 +1455,32 @@ async fn resolve_nested_image(
     )
     .await
     {
-        Ok((path, sidecar, from_cache)) => NestedImageResolution {
-            image_uri: trimmed,
-            image_status: Some(
-                if from_cache {
-                    STATUS_CACHED
-                } else {
-                    STATUS_RESOLVED
-                }
-                .to_string(),
-            ),
-            image_local_path: Some(path.to_string_lossy().to_string()),
-            image_mime_type: Some(sidecar.mime_type),
-            image_size_bytes: Some(sidecar.size_bytes),
-            image_cid: None,
-            image_staging_path: None,
-        },
+        Ok((path, sidecar, from_cache)) => {
+            let image_preview = decode_image_preview_from_path(&path, &sidecar.mime_type);
+            NestedImageResolution {
+                image_uri: trimmed,
+                image_status: Some(
+                    if from_cache {
+                        STATUS_CACHED
+                    } else {
+                        STATUS_RESOLVED
+                    }
+                    .to_string(),
+                ),
+                image_local_path: Some(path.to_string_lossy().to_string()),
+                image_preview,
+                image_mime_type: Some(sidecar.mime_type),
+                image_size_bytes: Some(sidecar.size_bytes),
+                image_cid: None,
+                image_staging_path: None,
+            }
+        }
         Err((MediaError::StorageUnavailable { .. }, Some((cid, staging, _, _)))) => {
             NestedImageResolution {
                 image_uri: trimmed,
                 image_status: Some(STATUS_REQUIRES_STORAGE_MODULE.to_string()),
                 image_local_path: None,
+                image_preview: None,
                 image_mime_type: None,
                 image_size_bytes: None,
                 image_cid: Some(cid),
@@ -1312,6 +1491,7 @@ async fn resolve_nested_image(
             image_uri: trimmed,
             image_status: Some(err.status_code().to_string()),
             image_local_path: None,
+            image_preview: None,
             image_mime_type: None,
             image_size_bytes: None,
             image_cid: None,
@@ -1356,10 +1536,19 @@ pub async fn resolve_nft_metadata(
                         image_uri: None,
                         image_status: None,
                         image_local_path: None,
+                        image_preview: None,
                         image_mime_type: None,
                         image_size_bytes: None,
                         image_cid: None,
                         image_staging_path: None,
+                        back_image_uri: None,
+                        back_image_status: None,
+                        back_image_local_path: None,
+                        back_image_preview: None,
+                        back_image_mime_type: None,
+                        back_image_size_bytes: None,
+                        back_image_cid: None,
+                        back_image_staging_path: None,
                         cid: None,
                         staging_path: None,
                         use_mix_transport: is_private_account,
@@ -1384,10 +1573,19 @@ pub async fn resolve_nft_metadata(
                         image_uri: None,
                         image_status: None,
                         image_local_path: None,
+                        image_preview: None,
                         image_mime_type: None,
                         image_size_bytes: None,
                         image_cid: None,
                         image_staging_path: None,
+                        back_image_uri: None,
+                        back_image_status: None,
+                        back_image_local_path: None,
+                        back_image_preview: None,
+                        back_image_mime_type: None,
+                        back_image_size_bytes: None,
+                        back_image_cid: None,
+                        back_image_staging_path: None,
                         cid: None,
                         staging_path: None,
                         use_mix_transport: is_private_account,
@@ -1400,6 +1598,11 @@ pub async fn resolve_nft_metadata(
 
             let nested = if let Some(ref img_uri) = parsed_meta.image {
                 Some(resolve_nested_image(&cache, img_uri, is_private_account, policy).await)
+            } else {
+                None
+            };
+            let nested_back = if let Some(ref back_uri) = parsed_meta.back_image {
+                Some(resolve_nested_image(&cache, back_uri, is_private_account, policy).await)
             } else {
                 None
             };
@@ -1420,10 +1623,23 @@ pub async fn resolve_nft_metadata(
                 image_uri: nested.as_ref().map(|n| n.image_uri.clone()),
                 image_status: nested.as_ref().and_then(|n| n.image_status.clone()),
                 image_local_path: nested.as_ref().and_then(|n| n.image_local_path.clone()),
+                image_preview: nested.as_ref().and_then(|n| n.image_preview.clone()),
                 image_mime_type: nested.as_ref().and_then(|n| n.image_mime_type.clone()),
                 image_size_bytes: nested.as_ref().and_then(|n| n.image_size_bytes),
                 image_cid: nested.as_ref().and_then(|n| n.image_cid.clone()),
                 image_staging_path: nested.as_ref().and_then(|n| n.image_staging_path.clone()),
+                back_image_uri: nested_back.as_ref().map(|n| n.image_uri.clone()),
+                back_image_status: nested_back.as_ref().and_then(|n| n.image_status.clone()),
+                back_image_local_path: nested_back
+                    .as_ref()
+                    .and_then(|n| n.image_local_path.clone()),
+                back_image_preview: nested_back.as_ref().and_then(|n| n.image_preview.clone()),
+                back_image_mime_type: nested_back.as_ref().and_then(|n| n.image_mime_type.clone()),
+                back_image_size_bytes: nested_back.as_ref().and_then(|n| n.image_size_bytes),
+                back_image_cid: nested_back.as_ref().and_then(|n| n.image_cid.clone()),
+                back_image_staging_path: nested_back
+                    .as_ref()
+                    .and_then(|n| n.image_staging_path.clone()),
                 cid: None,
                 staging_path: None,
                 use_mix_transport: is_private_account,
@@ -1444,10 +1660,19 @@ pub async fn resolve_nft_metadata(
                 image_uri: None,
                 image_status: None,
                 image_local_path: None,
+                image_preview: None,
                 image_mime_type: None,
                 image_size_bytes: None,
                 image_cid: None,
                 image_staging_path: None,
+                back_image_uri: None,
+                back_image_status: None,
+                back_image_local_path: None,
+                back_image_preview: None,
+                back_image_mime_type: None,
+                back_image_size_bytes: None,
+                back_image_cid: None,
+                back_image_staging_path: None,
                 cid: Some(cid),
                 staging_path: Some(staging.to_string_lossy().to_string()),
                 use_mix_transport: use_mix,
@@ -1467,10 +1692,19 @@ pub async fn resolve_nft_metadata(
             image_uri: None,
             image_status: None,
             image_local_path: None,
+            image_preview: None,
             image_mime_type: None,
             image_size_bytes: None,
             image_cid: None,
             image_staging_path: None,
+            back_image_uri: None,
+            back_image_status: None,
+            back_image_local_path: None,
+            back_image_preview: None,
+            back_image_mime_type: None,
+            back_image_size_bytes: None,
+            back_image_cid: None,
+            back_image_staging_path: None,
             cid: None,
             staging_path: None,
             use_mix_transport: is_private_account,
@@ -1589,11 +1823,25 @@ pub async fn ingest_staged_media_file(
     } else {
         None
     };
+    let nested_back = if let Some(ref meta_doc) = parsed_metadata
+        && let Some(ref back_uri) = meta_doc.back_image
+    {
+        Some(resolve_nested_image(&cache, back_uri, is_private_account, policy).await)
+    } else {
+        None
+    };
+
+    let preview = if media_kind == MediaKind::Asset {
+        decode_image_preview(&bytes, &sidecar.mime_type)
+    } else {
+        None
+    };
 
     Ok(MediaIngestResult {
         uri: canonical,
         media_kind,
         local_path: local_path.to_string_lossy().to_string(),
+        preview,
         mime_type: sidecar.mime_type,
         size_bytes: sidecar.size_bytes,
         parsed_metadata,
@@ -1602,6 +1850,17 @@ pub async fn ingest_staged_media_file(
         image_cid: nested.as_ref().and_then(|n| n.image_cid.clone()),
         image_staging_path: nested.as_ref().and_then(|n| n.image_staging_path.clone()),
         image_local_path: nested.as_ref().and_then(|n| n.image_local_path.clone()),
+        image_preview: nested.as_ref().and_then(|n| n.image_preview.clone()),
+        back_image_uri: nested_back.as_ref().map(|n| n.image_uri.clone()),
+        back_image_status: nested_back.as_ref().and_then(|n| n.image_status.clone()),
+        back_image_cid: nested_back.as_ref().and_then(|n| n.image_cid.clone()),
+        back_image_staging_path: nested_back
+            .as_ref()
+            .and_then(|n| n.image_staging_path.clone()),
+        back_image_local_path: nested_back
+            .as_ref()
+            .and_then(|n| n.image_local_path.clone()),
+        back_image_preview: nested_back.as_ref().and_then(|n| n.image_preview.clone()),
     })
 }
 
@@ -2041,5 +2300,83 @@ mod tests {
             "unexpected query: {}",
             q
         );
+    }
+
+    #[test]
+    fn parses_two_sided_front_and_back_metadata() {
+        let json = serde_json::json!({
+            "name": "Wallez Pioneer Coin",
+            "description": "Two-sided collectible coin",
+            "image": "logos://frontcid1234567890",
+            "properties": {
+                "files": [
+                    { "uri": "logos://frontcid1234567890", "type": "image/jpeg", "role": "front" },
+                    { "uri": "logos://backcid1234567890", "type": "image/jpeg", "role": "back" }
+                ]
+            }
+        });
+        let parsed = parse_nft_metadata_json(
+            serde_json::to_vec(&json).unwrap().as_slice(),
+            NftMetadataStandard::Expanded,
+        )
+        .unwrap();
+        assert_eq!(parsed.image.as_deref(), Some("logos://frontcid1234567890"));
+        assert_eq!(
+            parsed.back_image.as_deref(),
+            Some("logos://backcid1234567890")
+        );
+
+        let dup_json = serde_json::json!({
+            "name": "Single Sided",
+            "image": "logos://samecid1234567890",
+            "back_image": "logos://samecid1234567890"
+        });
+        let dup_parsed = parse_nft_metadata_json(
+            serde_json::to_vec(&dup_json).unwrap().as_slice(),
+            NftMetadataStandard::Expanded,
+        )
+        .unwrap();
+        assert_eq!(dup_parsed.back_image, None);
+
+        let top_level_json = serde_json::json!({
+            "name": "Top-Level Back",
+            "image": "logos://fronttop1234567890",
+            "back_image": "logos://backtop1234567890"
+        });
+        let top_parsed = parse_nft_metadata_json(
+            serde_json::to_vec(&top_level_json).unwrap().as_slice(),
+            NftMetadataStandard::Simple,
+        )
+        .unwrap();
+        assert_eq!(
+            top_parsed.back_image.as_deref(),
+            Some("logos://backtop1234567890")
+        );
+    }
+
+    #[test]
+    fn decodes_bounded_rgba_preview_from_png_and_rejects_invalid_inputs() {
+        let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 128, 0, 255]));
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+
+        let preview = decode_image_preview(&png_bytes, "image/png").unwrap();
+        assert_eq!(preview.width, 2);
+        assert_eq!(preview.height, 2);
+        use base64::Engine as _;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(&preview.rgba_base64)
+            .unwrap();
+        assert_eq!(raw.len(), 16);
+        assert_eq!(&raw[0..4], &[255, 128, 0, 255]);
+
+        assert!(decode_image_preview(b"<svg/>", "image/svg+xml").is_none());
+        assert!(decode_image_preview(&[], "image/png").is_none());
+        assert!(decode_image_preview(b"not-a-png", "image/png").is_none());
     }
 }

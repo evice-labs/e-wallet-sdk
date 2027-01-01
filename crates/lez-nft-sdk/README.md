@@ -1,10 +1,9 @@
-# LEZ NFT SDK, 0.1.0
+# LNS Jef NFT SDK, 0.1.0
 
-A Rust crate for LEZ wallets: show and claim NFTs of the Logos NFT mint programs (v1 to v5), such
+A Rust crate (`crates/lez-nft-sdk`) for LEZ wallets: show and claim NFTs of the LNS Jef NFT SDK mint programs (v1 to v5), such
 as Logos Pioneers, Zombies and the game prizes, and any collection people make with them.
 
-The NFTs are ordinary ones of Logos's reference NFT program (`DCRRy1…mw6w`). A wallet that supports
-that program already lists and sends them. This crate adds the rest:
+The NFTs are ordinary ones of Logos's reference NFT program (`DCRRy1…mw6w`). LNS Jef NFT SDK adds the rest:
 
 | You get | From |
 |---|---|
@@ -40,8 +39,9 @@ picture itself, not a JSON file about it.
 `PictureList`, each copy has its own picture: use `for_copy(number)`. Check `image_mime` before
 showing anything.
 
-`Picture::Drawn` is a copy made from a prompt (Zombies). Its picture is drawn by the collection's own
-app and isn't stored anywhere, so show the prompt with the collection's picture.
+`Picture::Drawn` is a copy made from a prompt (Zombies). Its picture isn't stored anywhere. For
+Zombies, `zombie_art::draw(prompt)` (`crates/zombie-art`) gives it. For any other such collection,
+show the prompt with the collection's picture.
 
 ## Claim an NFT
 
