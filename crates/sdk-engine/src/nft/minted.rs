@@ -1132,7 +1132,7 @@ mod tests {
         let zombies_def: AccountId = "DtnjynQJF1bWBmHztbKET5oKUxkBGGcpYoKDmJRSbVnb"
             .parse()
             .unwrap();
-        let pioneer_def: AccountId = "5iwHPFdSzbdgaxG1kvtVjeqx1n1BVvoT6z3TEmuJn38c"
+        let pioneer_def: AccountId = "BJYkfhU5ECH3myGBSP1nR3S3GcXeiC5ZMnmYgBZ8hoNK"
             .parse()
             .unwrap();
         assert!(has_per_copy_picture(&net, &zombies_def));
