@@ -26,7 +26,7 @@
   - QML `NftStore.qml` (per-copy artwork cache `copyMediaByKey` keyed by `(holding_account_id, definition_id)`, public-only gallery resolution preserving Shielded account privacy, and `awaitsPerCopyPicture` gating on `NftItemView.has_per_copy_picture` so collection covers never flash before per-copy artwork settles), `NftOverviewCard.qml`, `NftGalleryView.qml` (inline horizontal collection filter pills, metadata status badges, `• 2-SIDED` indicator, pending credit claim, full-height horizontal slider `Holdings` gallery with `‹` / `›` controls, `RasterCanvasImage.qml` RGBA8 `Canvas` rendering with first-open repaint, `LoadingSpinner.qml` scope switching), `NftDetailModal.qml` (live `onCopyMediaByKeyChanged` and `onCopyInfoSettledChanged` updates, transparent flush full-width aspect-matched interactive 3D flip viewer for 2-sided NFTs + edition/prompt/game copy metadata), and `NftSetupModal.qml` (3-tab `Claim` / `Initialize` / `Program` modal).
 - **LNS Jef NFT SDK Integration (`crates/lez-nft-sdk`, `crates/zombie-art`, `sdk-engine/src/nft/minted.rs`):**
   - Pure zero-network/zero-key crate for collections deployed via the **LNS Jef NFT SDK** mint programs (v1–v5): verified config/definition checks (`Collection::check`), hash-verified on-chain ChunkTech `cid://` picture fetching (`FileFetch`, up to `8` concurrent `getTransaction` calls via `JoinSet`, capped at `256` tx fetches, `15s` timeout + `image_mime` magic-byte check + `DecodedImagePreview`), sanitized `CopyInfo` decoding (edition number, v5 prompt, game note rows), and approval-gated public self-claim via `propose_pub_tx`.
-  - Built-in Testnet 0.4 **Wallez Pioneer Edition** collection (Mint V3, free open self-claim, `111` numbered copies, 2-sided Logos Storage metadata `logos://zDvZRwzm3b9Y1JTQrfKp2khp8H4geiKbZX7BK54CU5QMMFGBqhVi`): `CONFIG_ID` `Bm5xpA2Eu5np83hdrdSqAAYgTrfoQHmYtPSWU59iijZ1`, `DEFINITION_ID` `5iwHPFdSzbdgaxG1kvtVjeqx1n1BVvoT6z3TEmuJn38c`, deployed in block `37839` (`tx 316c6b279cee78aebbaf63b06d6101df1eff75053a4b196d5495eee8934b6194`). Deployable/inspectable via `lez-dispatcher create-mint-collection` and passwordless `lez-dispatcher mint-stats`.
+  - Built-in Testnet 0.4 **Wallez Pioneer Edition** collection (Mint V3, free open self-claim, `111` numbered copies, 2-sided Logos Storage metadata `logos://zDvZRwzm4vSfWQ4tvHcqc2PKPF68mARvh5K6WsUKb5VPFHHkJTAQ`): `CONFIG_ID` `BKvXYBmZhrGegEkU5g8nyg6vHVwgNaT4XQQzvrnheUjU`, `DEFINITION_ID` `BJYkfhU5ECH3myGBSP1nR3S3GcXeiC5ZMnmYgBZ8hoNK`, deployed in block `38677` (`tx c3cd82ab1ef01a02492cc07a5f5c9894205b29e565d78fb362aa79096d17ace1`). Deployable/inspectable via `lez-dispatcher create-mint-collection` and passwordless `lez-dispatcher mint-stats`.
   - Deterministic Zombies prompt-drawn artwork (`crates/zombie-art`): for `ZOMBIES_CONFIG` (`8BarYWtk4qp7bnenJspmy6vKbXTeNaf5PFpRuFQArvx8`), `has_per_copy_picture` marks `NftItemView` items so clients know each copy carries its own picture without hardcoding collection IDs. `load_minted_copy_info` emits `preferred_picture_uri = "lez-drawn:zombies/<tidy+words>"` with `is_drawn_from_prompt: true`, `get_minted_copy_info` atomically caches immutable copy info for **public** holdings at `<data_dir>/media_cache/copy_info/<sha256>.json` (`<= 16 KiB`, allowlisted `lez-drawn:zombies/` and `cid://` URIs, never written for private accounts), and `resolve_drawn_picture` scales the `80×80` RGB output `6×` nearest-neighbor to a `480×480` RGBA8 `DecodedImagePreview` (`source_kind: "drawn"`, zero network, zero disk cache).
   - 4 C-ABI exports (`e_wallet_list_known_mint_collections`, `e_wallet_inspect_mint_collection`, `e_wallet_get_minted_copy_info`, `e_wallet_propose_claim_minted_nft`).
 
@@ -67,6 +67,55 @@
   - `RequestStatusDto` surfaces optional `block_id` on confirmed requests.
   - C-ABI session capability & dApp exports: `e_wallet_grant_session_capability`, `e_wallet_revoke_session_grant`, `e_wallet_dapp_list_nfts`, `e_wallet_dapp_list_nft_collections`, `e_wallet_dapp_request_membership_proof`, `e_wallet_get_nft_gate_state`, and `e_wallet_dapp_submit_nft_gate_proof`.
   - Adoption auditing: `evidence-tool --mode nft-gate` scans Borsh `GateVerifiedEvent` records matching the `nft` entry in `submissions.json` (default `c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01`), counts distinct `(context_id, context_nullifier)` pairs, and checks monthly dispersion.
+
+## NFT Creation Fields & Metadata Schema
+
+When launching a new NFT collection, three independent layers define what wallets display in detail modals and galleries. Fill only the optional fields you need; Wallez hides empty fields and never fabricates missing traits.
+
+### 1. On-Chain `nft_core::NftDefinition` (Required for Every Collection)
+
+| Field | Limit | Required | How Wallez Renders It |
+|---|---|---|---|
+| `name` | `<= 64` UTF-8 bytes | Yes | Collection title in gallery filter pills, card headers, and modal title. |
+| `printable_supply` | `u128` | Yes | Used for master print tracking (`copies + 1` on **LNS Jef NFT SDK** mint collections because the Master PDA retains `1` unit). |
+| `metadata.standard` | `simple` \| `expanded` | Yes | Controls JSON `properties.files` image lookup; shown in `Standard: ...`. |
+| `metadata.uri` | `<= 256` UTF-8 bytes | Recommended | `logos://<cid>[/path]`, `cid:<cid>[/path]`, on-chain ChunkTech `cid://<cid>`, or controlled `https://`/`http://`. Pointing to a JSON document enables `name`, `description`, `back_image`, and `attributes`; pointing directly to an image leaves `parsed_metadata` empty. |
+| `metadata.creators` | `<= 256` UTF-8 bytes | Optional | Shown in `Creators: ...` when non-empty. |
+
+### 2. On-Chain **LNS Jef NFT SDK** Mint Fields (Optional — Mint V1–V5)
+
+| Field | Scope / Limit | How Wallez Renders It |
+|---|---|---|
+| `description` | `MintStateV3`, `<= 280` UTF-8 bytes | Fallback description in `NftDetailModal` when JSON `description` is absent (e.g., ChunkTech image-only collections). |
+| `copies` | `MintStateV3`, `u128` | Shown alongside copy numbers as `Edition #<N> of <copies>`. |
+| `price`, `treasury`, `minter` | `MintStateV3` | Controls free/paid claim price and open vs gated minting (`Claim` tab). |
+| `CopyRecordV2.number` | Mint V2–V5 | Shown as `Edition #<N>` (stays with the claiming account; absent after transfers or on V1). |
+| `Note::Prompt` | Mint V5 (ASCII, `<= 1024` bytes) | Shown as `Prompt: ...` (and drawn deterministically for `ZOMBIES_CONFIG` via `zombie-art`). |
+| `Note::Game` | Mint V2–V4 (`<= 1024` bytes JSON) | Optional `game` (beside `Edition #N`), `picture` (`cid://...`), and `rows` (up to `6` trait chips: label `<= 24` chars, value `<= 48` chars). |
+
+### 3. Off-Chain JSON Metadata Schema (`<= 1 MiB` JSON; `<= 16 MiB` Media Assets)
+
+For rich cards, 2-sided flip coins, descriptions, and trait chips, upload a JSON document (e.g., to Logos Storage via `logos://`) and put its URI in `metadata.uri`:
+
+| JSON Field | Optionality | Wallez Support |
+|---|---|---|
+| `name` | Optional | Rendered as `Asset Name: ...` **only** when different from on-chain `collection_name` (case-insensitive) to avoid duplicate headers. |
+| `description` | Optional | Primary description text (falls back to on-chain `MintStateV3.description` when omitted). |
+| `image` (alias `image_url`) | Recommended | Front artwork (`<= 512px` RGBA8 preview via `Lanczos3`). For `expanded`, falls back to the first `image/*` entry in `properties.files`. |
+| `back_image` (alias `back_image_url`) | Optional | Back artwork enabling the `• 2-SIDED` badge and interactive 3D flip viewer. Also recognized on `properties.files` entries with `role`/`side`/`label` set to `"back"` or `"reverse"`. |
+| `attributes` | Optional | Array of `{ "trait_type": "...", "value": ..., "display_type": "..." }` (`trait_type` alias `"name"`). Rendered as unified `label: value` chips alongside any Mint V2–V4 `GameNote.rows`. |
+| `animation_url`, `external_url`, `properties`, `attributes[].display_type` | Optional | Parsed by `parse_nft_metadata_json`; **not yet rendered** in `NftDetailModal`. |
+
+Example 2-sided metadata JSON (keep on-chain `collection_name` in `NftDefinition.name`, e.g. `"Wallez Pioneer Edition"`, put the distinct asset name in JSON `name`, and use `attributes` only for unique traits — avoid duplicating `Edition`/`Supply` that the chain already tracks):
+
+```json
+{
+  "name": "2-Sided Wallez Pioneer Edition Coin",
+  "description": "For the sailors voyaging together, trusting the vessel that bears us, with the sun overhead lighting the course we steer by.",
+  "image": "logos://<FRONT_IMAGE_CID>",
+  "back_image": "logos://<BACK_IMAGE_CID>"
+}
+```
 
 ## Off-Chain Verifier Parameters & State Snapshot Requirements
 
