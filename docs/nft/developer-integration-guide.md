@@ -10,7 +10,7 @@
 | **On-Chain Gate Verifier (`nft-gate-verifier`)** | `Public/2F6F336P6Df1WUosDZFnH9kWRmR9U1748zPgSoBFUXrN` | Deployed & registered via `lez-program-registry` (deploy block `29791`, rev 2 block `34378`, IDL CID `zDvZRwzm2sDSvQQAuuGw5s3vzAuuiRmTEWLNLBezYXXmkZWxBDjh`) |
 | **LEZ Program Registry (`lezreg`)** | `6yM4pBfzJfKFXGzrnUF4GPurGfCnVDYRJfdnCqDLGiCP` | Default source verification registry for `LezRegVerifier` |
 | **WallezKit (`e-wallet-kit`)** | `github:evice-labs/e-wallet-kit/v4.0.0` | QML drop-in `Provider`, `ConnectModal`, `ConnectButton` |
-| **Wallez Core (`e-wallet-core`)** | `github:evice-labs/e-wallet-core/v0.5.1` | Universal Basecamp Core Module (`82` C-ABI exports) |
+| **Wallez Core (`e-wallet-core`)** | `github:evice-labs/e-wallet-core/v0.5.2` | Universal Basecamp Core Module (`82` C-ABI exports) |
 | **Reference Gating App (`e-nft-gate`)** | `github:evice-labs/e-nft-gate/v0.1.0` | Standalone Basecamp UI reference app demonstrating `ProofOnly` gating |
 | **Attribution ID (`submissions.json#nft`)** | `c8e4d91a-7b32-4f68-9e14-2a5d8c3f7b01` | Passed to `submitGateProof` for `evidence-tool --mode nft-gate` auditing |
 
@@ -39,7 +39,7 @@ Every `ProofOnly` prompt displays explicitly:
 {
   inputs = {
     logos-module-builder.url = "github:logos-co/logos-module-builder";
-    e_wallet_core.url = "github:evice-labs/e-wallet-core/v0.5.1";
+    e_wallet_core.url = "github:evice-labs/e-wallet-core/v0.5.2";
     wallez-kit = {
       url = "github:evice-labs/e-wallet-kit/v4.0.0";
       flake = false;

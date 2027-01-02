@@ -102,8 +102,8 @@ impl Network {
             known: vec![
                 // Wallez Pioneer Edition
                 known(
-                    "5iwHPFdSzbdgaxG1kvtVjeqx1n1BVvoT6z3TEmuJn38c",
-                    "Bm5xpA2Eu5np83hdrdSqAAYgTrfoQHmYtPSWU59iijZ1",
+                    "BJYkfhU5ECH3myGBSP1nR3S3GcXeiC5ZMnmYgBZ8hoNK",
+                    "BKvXYBmZhrGegEkU5g8nyg6vHVwgNaT4XQQzvrnheUjU",
                 ),
                 // Logos Pioneers
                 known(
