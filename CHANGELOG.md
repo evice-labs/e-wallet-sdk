@@ -2,6 +2,14 @@
 
 All notable changes to the Evice Wallet SDK are documented in this file.
 
+## [v0.5.2] - 2027-01-02
+
+### Redeployed Wallez Pioneer Edition & NFT Metadata Schema Docs
+- **Wallez Pioneer Edition Collection IDs (`crates/lez-nft-sdk/src/network.rs`, `crates/sdk-engine/src/nft/minted.rs`):**
+  - Updated the built-in Testnet 0.4 **Wallez Pioneer Edition** entry in `Network::testnet().known` and unit tests to the clean redeploy (`CONFIG_ID` `BKvXYBmZhrGegEkU5g8nyg6vHVwgNaT4XQQzvrnheUjU`, `DEFINITION_ID` `BJYkfhU5ECH3myGBSP1nR3S3GcXeiC5ZMnmYgBZ8hoNK`, block `38677`, `tx c3cd82ab1ef01a02492cc07a5f5c9894205b29e565d78fb362aa79096d17ace1`, URI `logos://zDvZRwzm4vSfWQ4tvHcqc2PKPF68mARvh5K6WsUKb5VPFHHkJTAQ`) so on-chain `MintStateV3.description` matches the Logos Storage metadata description exactly.
+- **NFT Metadata Schema & Version Bump (`docs/nft/README.md`, `docs/sdk-api-reference.md`, `docs/nft/developer-integration-guide.md`, `Cargo.toml`):**
+  - Added the **NFT Creation Fields & Metadata Schema** section documenting recommended on-chain and JSON fields, noted that `parsed_metadata` is omitted on direct image URIs in `e_wallet_resolve_nft_metadata`, and bumped workspace version from `0.5.1` to `0.5.2`.
+
 ## [v0.5.1] - 2027-01-02
 
 ### Mint Program Self-Claim, Per-Copy Artwork, Wallez Pioneer Edition & Real-Proving E2E
